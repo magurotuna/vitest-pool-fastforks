@@ -41,9 +41,8 @@ const FIXTURES = {
   // for each of the 2 workers of the project: the first two files start at the
   // same time, so fewer means that the limit is too low.
   'host-limit': ['host-limit', []],
-  // Both files load an addon that is not context-aware. This pool runs them
-  // in one child process, so the second file gets an error, and the error
-  // must contain the cause.
+  // With this pool, the second file gets the error of an addon that is not
+  // context-aware, and the error must contain the cause.
   'legacy-addon': ['legacy-addon', ['--maxWorkers=1']],
   'separate-configs': ['separate-configs', ['--maxWorkers=2']],
   inspect: ['inspect', ['--inspect=127.0.0.1:9339', '--no-file-parallelism']],

@@ -116,12 +116,9 @@ processObject.send = (message: unknown, ...args: unknown[]): boolean => {
 }
 Reflect.set(processObject, 'connected', true)
 
-// Node.js does not unload a native addon when an Environment of this process
-// ends. An addon that is not context-aware (for example, an addon that uses
-// NODE_MODULE()) registers itself only when the process loads it for the
-// first time. So if an earlier test file in this child process loaded such an
-// addon, a later file gets "Module did not self-register", although the file
-// passes with the forks pool. Add the cause and a workaround to this error.
+// Node.js does not unload addons when an Environment ends. So if an earlier
+// test file loaded an addon that is not context-aware, a later file that loads
+// it gets "Module did not self-register". Add the cause to this error.
 // require() of a .node file also calls process.dlopen().
 const addons = bridge.addons
 const addonsHere = new Set<string>()
