@@ -33,6 +33,8 @@ const setAdd = uncurryThis(Set.prototype.add)
 const decode = uncurryThis(TextDecoder.prototype.decode)
 const decoder = new TextDecoder()
 const { stringify } = JSON
+const { apply } = Reflect
+const NativeError = Error
 const clone = structuredClone
 const stat = statSync
 const toPath = fileURLToPath
@@ -113,6 +115,49 @@ processObject.send = (message: unknown, ...args: unknown[]): boolean => {
   return true
 }
 Reflect.set(processObject, 'connected', true)
+
+// Node.js does not unload addons when an Environment ends. So if an earlier
+// test file loaded an addon that is not context-aware, a later file that loads
+// it gets "Module did not self-register". Add the cause to this error.
+// require() of a .node file also calls process.dlopen().
+const addons = bridge.addons
+const addonsHere = new Set<string>()
+const ADDON_HINT =
+  '\n[vitest-pool-fastforks] This child process loaded this native addon before, for an earlier test file or an earlier run. ' +
+  'Node.js can load an addon that is not context-aware (for example, an addon that uses NODE_MODULE()) ' +
+  "only once in a process. Run the test files that use this addon in a separate project with pool: 'forks'. " +
+  'See https://github.com/magurotuna/vitest-pool-fastforks#limitations'
+const loadedByEarlierFile = (filename: string): boolean => !setHas(addonsHere, filename) && addons.has(filename)
+// apply() below gives `this` to it.
+// oxlint-disable-next-line typescript/unbound-method
+const nodeDlopen = processObject.dlopen
+processObject.dlopen = function dlopen(this: unknown, ...args: unknown[]): void {
+  // Pass the arguments as they are: Node.js reads the flags only if there are
+  // three or more arguments.
+  const filename = args[1]
+  try {
+    apply(nodeDlopen, this, args)
+  } catch (error) {
+    // Node.js makes the error in this context, so instanceof works. Compare the
+    // whole message: an error for another file, or an error that already has
+    // the hint, does not get it.
+    if (
+      typeof filename === 'string' &&
+      loadedByEarlierFile(filename) &&
+      error instanceof NativeError &&
+      error.message === `Module did not self-register: '${filename}'.`
+    ) {
+      error.message += ADDON_HINT
+    }
+    throw error
+  }
+  // Only a load that succeeds counts. If the initializer of an addon throws, a
+  // later file gets the error without the hint.
+  if (typeof filename === 'string') {
+    setAdd(addonsHere, filename)
+    addons.add(filename)
+  }
+}
 
 async function start(): Promise<void> {
   // A computed path, so that the bundler leaves this import alone.
