@@ -2,10 +2,25 @@ name: prebuild
 
 # Builds the native addon on each platform, runs the fixture comparisons with
 # the prebuilt addon, and packs the package with every prebuilt addon.
-# Each run uses Actions minutes (macOS counts 10 times, Windows 2 times), so
-# it runs only by hand or for a version tag. release.yml starts it on the tag
-# of a new version.
+# It runs:
+# - For a pull request that changes one of the paths below. The pull request
+#   of a new version changes package.json, so a failure shows before
+#   release.yml creates the tag.
+# - By hand (workflow_dispatch), on any branch.
+# - For a version tag. release.yml starts it on the tag of a new version.
+# Only a run for a v* tag publishes.
 on:
+  pull_request:
+    paths:
+      - .github/workflows/prebuild.yml
+      - addon/**
+      - binding.gyp
+      - package.json
+      - package-lock.json
+      - scripts/build-addon.ts
+      - scripts/copy-prebuild.ts
+      - src/support.ts
+      - test/install-check.sh
   workflow_dispatch:
     inputs:
       platforms:
@@ -17,10 +32,11 @@ on:
 permissions:
   contents: read
 
-# Never cancel a run: it can be publishing.
+# A run for a pull request never publishes, so a new push cancels it. Never
+# cancel another run: it can be publishing.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The minimum Node.js version in src/support.ts. An addon that is built with
 # the headers of this version uses only symbols that this version has, so it
