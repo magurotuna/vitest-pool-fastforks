@@ -149,7 +149,8 @@ jobs:
           path: prebuilds
 
   # Packs the package with the prebuilt addons of the jobs that ran, and
-  # checks that it installs and runs without a compiler.
+  # checks that it installs and runs without a compiler, on NODE_VERSION and
+  # on the latest 26.x.
   package:
     needs: [glibc, musl, macos, windows]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
@@ -171,6 +172,14 @@ jobs:
       - run: npm ci
       # prepack builds dist.
       - run: npm pack
+      - run: bash test/install-check.sh vitest-pool-fastforks-*.tgz
+      # The prebuilt addons are built with NODE_VERSION. Check that the
+      # Linux x64 glibc addon also loads on the latest 26.x.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          check-latest: true
+          package-manager-cache: false
       - run: bash test/install-check.sh vitest-pool-fastforks-*.tgz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
