@@ -7,8 +7,12 @@ on:
 permissions:
   contents: read
 
-# A push runs the tests on Linux, macOS, and Windows. Run the workflow by hand
+# A push runs the tests on Linux, macOS, and Windows, with the minimum Node.js
+# version (26.11.0) and the latest 26.x. Run the workflow by hand
 # (workflow_dispatch) for other Vitest versions and Node 24.
+#
+# The jobs set check-latest: without it, setup-node uses the 26.x in the tool
+# cache of the runner, which can be older than the latest 26.x.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -23,7 +27,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.0
+          node-version: 26
+          check-latest: true
       - run: npm ci
       - run: npm run check
       - run: npm run test:unit
@@ -42,6 +47,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # The minimum version in src/support.ts, and the latest 26.x.
+        node: [26.11.0, 26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +56,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.0
+          node-version: ${{ matrix.node }}
+          check-latest: true
       - run: npm ci
       - run: npm run build:js
       - run: npm run build
@@ -61,7 +69,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: results-${{ matrix.os }}
+          name: results-${{ matrix.os }}-${{ matrix.node }}
           path: results
 
   # The other Vitest versions that the real projects use.
@@ -78,7 +86,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.0
+          node-version: 26
+          check-latest: true
       - run: npm ci
       - run: npm run build:js
       # Other Vitest versions on purpose, outside the lockfile. The vite-plus
@@ -106,7 +115,7 @@ jobs:
         include:
           - node: 24
             reason: Node.js v26.11.0 or later is required
-          - node: 26.13.0
+          - node: 26
             vitest: 4.0.9
             reason: Vitest v4.0.10 or later is required
     runs-on: ubuntu-latest
@@ -117,6 +126,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
+          check-latest: true
       - run: npm ci
       - run: npm run build:js
       # Build the addon too, so that only the Vitest version is too old.

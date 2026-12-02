@@ -38,8 +38,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The minimum Node.js version in src/support.ts. An addon that is built with
+# the headers of this version uses only symbols that this version has, so it
+# loads on every later 26.x too.
 env:
-  NODE_VERSION: 26.13.0
+  NODE_VERSION: 26.11.0
 
 jobs:
   # Built in a manylinux_2_28 container: the addon then loads on Linux with
@@ -80,7 +83,10 @@ jobs:
           path: prebuilds
 
   # GitHub Actions cannot run JavaScript actions in an Alpine container, so
-  # the build and the tests run in `docker run`.
+  # the build and the tests run in `docker run`. Docker Hub has no
+  # node:26.11.0-alpine image, so the job uses 26.11.1. Node.js 26.11.1 only
+  # reverts 3 changes to the documentation build, and its headers differ from
+  # 26.11.0 only in NODE_PATCH_VERSION.
   musl:
     if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || contains(inputs.platforms, 'musl')
     strategy:
@@ -97,7 +103,7 @@ jobs:
         with:
           persist-credentials: false
       - run: >-
-          docker run --rm -v "$PWD:/w" -w /w "node:${NODE_VERSION}-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216" sh -c
+          docker run --rm -v "$PWD:/w" -w /w "node:26.11.1-alpine@sha256:143494b1da2945f061539253adc65e4f1569ddf07da2d384c022c791a9d90a4a" sh -c
           'apk add --no-cache build-base python3 git &&
           node --version && npm ci && npm run build:js && npm run build && npm run copy-prebuild &&
           npm test -- --out results && node test/watch.mjs && node test/api.mjs && node test/close.mjs'
@@ -159,7 +165,8 @@ jobs:
           path: prebuilds
 
   # Packs the package with the prebuilt addons of the jobs that ran, and
-  # checks that it installs and runs without a compiler.
+  # checks that it installs and runs without a compiler, on NODE_VERSION and
+  # on the latest 26.x.
   package:
     needs: [glibc, musl, macos, windows]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
@@ -181,6 +188,14 @@ jobs:
       - run: npm ci
       # prepack builds dist.
       - run: npm pack
+      - run: bash test/install-check.sh vitest-pool-fastforks-*.tgz
+      # The prebuilt addons are built with NODE_VERSION. Check that the
+      # Linux x64 glibc addon also loads on the latest 26.x.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          check-latest: true
+          package-manager-cache: false
       - run: bash test/install-check.sh vitest-pool-fastforks-*.tgz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
