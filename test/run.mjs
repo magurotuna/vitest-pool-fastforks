@@ -23,7 +23,10 @@ const FIXTURES = {
   // Node.js removes the double quotes, and keeps the space in the path.
   'node-options': ['node-options', [], { NODE_OPTIONS: '--import="./setup file.mjs"' }],
   projects: ['projects', []],
-  stdio: ['stdio', []],
+  // One child process runs all files. The output of write.test.ts must reach
+  // the main process after the earlier files end process.stdout and
+  // process.stderr.
+  stdio: ['stdio', ['--maxWorkers=1']],
   handles: ['handles', []],
   process: ['process', []],
   'hook-globals': ['hook-globals', []],
@@ -148,9 +151,13 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
       for (const [stream, text] of [
         ['stdout', 'RAW-STDOUT'],
         ['stderr', 'RAW-STDERR'],
+        ['stdout', 'PIPED-STDOUT'],
+        ['stderr', 'PIPED-STDERR'],
+        ['stdout', 'PIPED-STDOUT-AGAIN'],
       ]) {
+        // A whole line: the code frame of an error also contains the text.
         for (const p of [base, pool]) {
-          if (!results[p][stream].includes(text)) diff.push(`${p}: ${text} is missing from ${stream}`)
+          if (!results[p][stream].split(/\r?\n/).includes(text)) diff.push(`${p}: ${text} is missing from ${stream}`)
         }
       }
     }

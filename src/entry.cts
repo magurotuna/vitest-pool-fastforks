@@ -145,6 +145,18 @@ processObject.send = (message: unknown, ...args: unknown[]): boolean => {
 }
 Reflect.set(processObject, 'connected', true)
 
+// All Environments of this process write to the same socket on fd 1 and fd 2.
+// end() of process.stdout or process.stderr calls shutdown() on that socket,
+// and then the writes of later test files fail with EPIPE (#48). Finish the
+// stream without the shutdown, as a worker thread does. Vitest 5 creates both
+// streams anyway, when its fork entry loads.
+for (const stream of [processObject.stdout, processObject.stderr]) {
+  const handle: unknown = Reflect.get(stream, '_handle')
+  if (typeof handle === 'object' && handle !== null && typeof Reflect.get(handle, 'shutdown') === 'function') {
+    Reflect.set(stream, '_final', (callback: () => void) => callback())
+  }
+}
+
 // Node.js does not unload addons when an Environment ends. So if an earlier
 // test file loaded an addon that is not context-aware, a later file that loads
 // it gets "Module did not self-register". Add the cause to this error.
