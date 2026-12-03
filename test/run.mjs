@@ -35,6 +35,10 @@ const FIXTURES = {
   // With these flags, the child process takes no gc, and does not crash.
   'gc-flags': ['gc-flags', []],
   changing: ['changing', ['--maxWorkers=1']],
+  // One child process runs all files, so they share the resolve cache.
+  'resolve-cache': ['resolve-cache', ['--maxWorkers=1']],
+  // Two projects that differ only in the resolveCache option.
+  'resolve-cache-option': ['resolve-cache-option', ['--maxWorkers=1']],
   'crash-on-create': ['crash-on-create', ['--maxWorkers=1']],
   'many-projects': ['many-projects', ['--maxWorkers=2']],
   // Each file writes process.pid. This pool must run them in one child process

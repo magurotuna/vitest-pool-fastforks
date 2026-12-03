@@ -41,6 +41,15 @@ export interface FastForksOptions {
    * @default false
    */
   inspector?: boolean
+  /**
+   * Share the resolved modules in `node_modules` between the test files of a
+   * child process. With `false`, Node.js resolves every module, as in a fork,
+   * and the run is slower. Set it to `false` if a test changes how a
+   * `require()` call from `node_modules` resolves, for example with
+   * `module.paths`.
+   * @default true
+   */
+  resolveCache?: boolean
 }
 
 const require = createRequire(import.meta.url)
@@ -80,6 +89,7 @@ export function fastForks(options: FastForksOptions = {}): PoolRunnerInitializer
     snapshot: options.snapshot ?? true,
     memoryLimit: parseMemoryLimit(options.memoryLimit),
     inspector: options.inspector ?? false,
+    resolveCache: options.resolveCache ?? true,
   }
   return {
     name: 'fastforks',
