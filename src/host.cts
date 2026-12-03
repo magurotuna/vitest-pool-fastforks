@@ -124,7 +124,10 @@ function create(id: number, nextRun: number): void {
     markRequires,
   }
   addon.global(sid).__vitestPoolFastForks = bridge
-  addon.load(sid, LOAD)
+  // If a --require module throws, the addon handles the error as an uncaught
+  // exception, and the process exits. If an 'uncaughtException' listener
+  // handles the error, the test file cannot start, so stop this process.
+  if (!addon.load(sid, LOAD)) process.exit(1)
   environments.set(id, s)
   reply({ __fastforks_ctl: 'created', id })
 }

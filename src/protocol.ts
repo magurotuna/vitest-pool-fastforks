@@ -94,8 +94,11 @@ export interface Bridge {
 export interface Addon {
   /** Creates an Environment and returns its id. */
   create(flags: number, args: string[], execArgs: string[]): number
-  /** Runs pre-execution and an embedder main script. */
-  load(id: number, source: string): unknown
+  /**
+   * Runs pre-execution and an embedder main script. If they throw, handles the
+   * error as an uncaught exception of the Environment and returns false.
+   */
+  load(id: number, source: string): boolean
   /** Calls fn(arg) inside a callback scope of the Environment. */
   call(id: number, fn: (arg: unknown) => void, arg: unknown): unknown
   /** The global object of the Environment. */

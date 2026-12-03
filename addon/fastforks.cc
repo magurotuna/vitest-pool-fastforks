@@ -21,7 +21,6 @@ using v8::Context;
 using v8::FunctionCallbackInfo;
 using v8::Isolate;
 using v8::Local;
-using v8::MaybeLocal;
 using v8::Object;
 using v8::String;
 using v8::Value;
@@ -77,22 +76,32 @@ void Create(const FunctionCallbackInfo<Value>& args) {
 
 void EnterLater(Isolate* isolate, node::Environment* env);
 
-// load(id, source): runs pre-execution and an embedder main script.
+// load(id, source) -> boolean: runs pre-execution and an embedder main script.
+// Returns false if they throw.
 void Load(const FunctionCallbackInfo<Value>& args) {
   node::Environment* env = GetEnv(args);
   if (env == nullptr) return;
   Isolate* isolate = args.GetIsolate();
   String::Utf8Value source(isolate, args[1]);
-  MaybeLocal<Value> result;
+  bool loaded;
   {
     // LoadEnvironment() checks that the current context belongs to `env`.
     Context::Scope context_scope(node::GetMainContext(env));
-    result =
-        node::LoadEnvironment(env, std::string_view(*source, source.length()));
+    // A --require module runs in pre-execution and can throw. Without this
+    // TryCatch, the error is lost.
+    v8::TryCatch try_catch(isolate);
+    loaded =
+        !node::LoadEnvironment(env, std::string_view(*source, source.length()))
+             .IsEmpty();
+    // Handle the error as an uncaught exception of the Environment, as in a
+    // fork. Node.js prints the error and exits the process with code 1,
+    // unless an 'uncaughtException' listener handles the error.
+    if (try_catch.HasCaught() && !try_catch.HasTerminated()) {
+      node::FatalException(isolate, try_catch);
+    }
   }
   EnterLater(isolate, env);
-  Local<Value> value;
-  if (result.ToLocal(&value)) args.GetReturnValue().Set(value);
+  args.GetReturnValue().Set(loaded);
 }
 
 // call(id, fn, arg): calls fn(arg) inside a callback scope of the
