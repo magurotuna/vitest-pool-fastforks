@@ -2,7 +2,7 @@
 // CommonJS loader (host.cts). Runs Vitest's fork entry and connects it to the
 // bridge that the host put on the global object.
 import { statSync } from 'node:fs'
-import { Module, registerHooks, type ResolveHookSync } from 'node:module'
+import { Module, registerHooks, syncBuiltinESMExports, type ResolveHookSync } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TextDecoder } from 'node:util'
@@ -103,7 +103,7 @@ const resolveHook =
     }
     return result
   }
-registerHooks({
+const hooks = registerHooks({
   // With resolveCache: false, Node.js resolves every module, as in a fork.
   resolve: bridge.resolveCache ? resolveHook(bridge.markRequires(Module)) : undefined,
   load(url, context, nextLoad) {
@@ -129,6 +129,24 @@ registerHooks({
     return result
   },
 })
+
+// The hooks of module.register() run inside the hooks above, in nextResolve()
+// and nextLoad(). So the load hook would keep a source that such a hook
+// changed, for later test files. And while a registerHooks() resolve hook is
+// active, Node.js 26.13 gives the format from a module.register() resolve hook
+// to the CommonJS loader, which then does not strip the types of a .ts file
+// (#50). So module.register() removes the hooks of the pool for the rest of
+// the test file, and the file loads modules as in a fork.
+const nodeRegister: unknown = reflectGet(Module, 'register')
+if (typeof nodeRegister === 'function') {
+  // One parameter before the rest, so that register.length is 1, as in Node.js.
+  Reflect.set(Module, 'register', function register(this: unknown, specifier: unknown, ...rest: unknown[]): unknown {
+    hooks.deregister()
+    return apply(nodeRegister, this, [specifier, ...rest])
+  })
+  // So that import { register } from 'node:module' gets the wrapper too.
+  syncBuiltinESMExports()
+}
 
 // Run Vitest's own fork entry, as the forks pool does. It talks to the main
 // process with process.send() and process.on('message'), which a fork has and
