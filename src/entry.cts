@@ -2,11 +2,11 @@
 // CommonJS loader (host.cts). Runs Vitest's fork entry and connects it to the
 // bridge that the host put on the global object.
 import { statSync } from 'node:fs'
-import { registerHooks } from 'node:module'
+import { Module, registerHooks, type ResolveHookSync } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TextDecoder } from 'node:util'
-import type { Bridge } from './protocol.ts'
+import type { Bridge, RequireMark } from './protocol.ts'
 
 const bridge = Reflect.get(globalThis, '__vitestPoolFastForks') as Bridge
 Reflect.deleteProperty(globalThis, '__vitestPoolFastForks')
@@ -28,12 +28,14 @@ const startsWith = uncurryThis(String.prototype.startsWith)
 const includes = uncurryThis(String.prototype.includes)
 const arrayJoin = uncurryThis(Array.prototype.join)
 const arrayFind = uncurryThis(Array.prototype.find)
+const arrayIncludes = uncurryThis(Array.prototype.includes)
 const setHas = uncurryThis(Set.prototype.has)
 const setAdd = uncurryThis(Set.prototype.add)
 const decode = uncurryThis(TextDecoder.prototype.decode)
 const decoder = new TextDecoder()
 const { stringify } = JSON
-const { apply } = Reflect
+const { apply, get: reflectGet } = Reflect
+const { isArray } = Array
 const NativeError = Error
 const clone = structuredClone
 const stat = statSync
@@ -65,10 +67,34 @@ const identify = (url: string): string | undefined => {
 const loadedHere = new Set<string>()
 const inNodeModules = (url: string | undefined): boolean =>
   url !== undefined && startsWith(url, 'file:') && includes(url, '/node_modules/')
-registerHooks({
-  resolve(specifier, context, nextResolve) {
+// A CommonJS resolution also depends on inputs that the hook does not get:
+// the paths option of require.resolve(), and Module._resolveFilename(),
+// which a test or a library can replace (#47). require() calls
+// Module._load() without options, and require.resolve() does not call it.
+// So a wrapper of Module._load() (markRequires() in host.cts) marks the
+// request of each require(), and the hook caches a CommonJS call only if it
+// has the mark and Module._resolveFilename() is the function that every test
+// file gets. That function is taken again after the --import modules run
+// (start() below).
+let resolveFilename: unknown = reflectGet(Module, '_resolveFilename')
+const resolveHook =
+  (mark: RequireMark): ResolveHookSync =>
+  (specifier, context, nextResolve) => {
+    // Each call takes the mark, so that a later call cannot use it.
+    const fromRequire = mark.request === specifier
+    mark.request = undefined
     if (!inNodeModules(context.parentURL)) return nextResolve(specifier, context)
-    const key = `${context.parentURL}\0${specifier}\0${arrayJoin(context.conditions, ',')}\0${stringify(context.importAttributes)}`
+    const conditions = context.conditions
+    if (!isArray(conditions)) return nextResolve(specifier, context)
+    // Node.js gives a CommonJS call the condition 'require' and no import
+    // attributes. A later hook can change the conditions, so check both.
+    if (
+      (context.importAttributes === undefined || arrayIncludes(conditions, 'require')) &&
+      (!fromRequire || reflectGet(Module, '_resolveFilename') !== resolveFilename)
+    ) {
+      return nextResolve(specifier, context)
+    }
+    const key = `${context.parentURL}\0${specifier}\0${arrayJoin(conditions, ',')}\0${stringify(context.importAttributes)}`
     const hit = cache.getResolved(key)
     if (hit !== undefined) return { url: hit.url, format: hit.format, shortCircuit: true }
     const result = nextResolve(specifier, context)
@@ -76,7 +102,10 @@ registerHooks({
       cache.setResolved(key, result.url, result.format)
     }
     return result
-  },
+  }
+registerHooks({
+  // With resolveCache: false, Node.js resolves every module, as in a fork.
+  resolve: bridge.resolveCache ? resolveHook(bridge.markRequires(Module)) : undefined,
   load(url, context, nextLoad) {
     if (!inNodeModules(url)) return nextLoad(url, context)
     const again = setHas(loadedHere, url)
@@ -165,6 +194,7 @@ async function start(): Promise<void> {
     pathToFileURL(join(__dirname, 'import-flags.mjs')).href
   )
   await flags.importFlagModules()
+  resolveFilename = reflectGet(Module, '_resolveFilename')
   await import(bridge.forksUrl)
   // Messages arrive as host objects; copy them into this realm, as the IPC
   // channel of a fork does.

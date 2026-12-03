@@ -11,6 +11,8 @@ export interface HostOptions {
   argv1: string
   /** Create the Environments with an inspector (for V8 coverage). */
   inspector: boolean
+  /** Share the resolved modules between the Environments (the resolveCache option). */
+  resolveCache: boolean
   /** Measurement only: a path prefix for the CPU time of the process. */
   cpu: string | undefined
   /** See ModuleCache.since. */
@@ -65,6 +67,11 @@ export interface LoadedAddons {
   has(filename: string): boolean
 }
 
+/** The request of the require() call that runs now in an Environment. See entry.cts. */
+export interface RequireMark {
+  request: string | undefined
+}
+
 /** What the child process puts on the global object of an Environment. */
 export interface Bridge {
   /** Sends a message of Vitest to the main process. */
@@ -74,6 +81,13 @@ export interface Bridge {
   forksUrl: string
   moduleCache: ModuleCache
   addons: LoadedAddons
+  /** See HostOptions.resolveCache. */
+  resolveCache: boolean
+  /**
+   * Replaces Module._load() of the Environment with a wrapper that puts the
+   * request of each require() call in the returned mark.
+   */
+  markRequires(moduleClass: object): RequireMark
 }
 
 /** The native addon (addon/fastforks.cc). */

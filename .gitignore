@@ -9,3 +9,4 @@ test/fixtures/.watch-*/
 test/fixtures/.api-*/
 results/
 .direnv/
+test/fixtures/resolve-cache/generated/

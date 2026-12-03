@@ -19,6 +19,7 @@ export interface PoolContext {
   snapshot: boolean
   memoryLimit: number | undefined
   inspector: boolean
+  resolveCache: boolean
 }
 
 interface Registry {
@@ -51,8 +52,9 @@ interface SharedState {
 const hostScript = fileURLToPath(new URL('./host.cjs', import.meta.url))
 
 // The child processes of each Vitest instance. A child process keeps the
-// execArgv, the env, and the output streams that it started with, so an idle
-// child process runs only test files with the same key.
+// execArgv, the env, the inspector and resolveCache settings, and the output
+// streams that it started with, so an idle child process runs only test files
+// with the same key.
 //
 // Vite can load this module once per config file (a project config that
 // imports the pool from outside node_modules). Keep one state per process,
@@ -136,6 +138,7 @@ function spawnHost(
     forksUrl: pathToFileURL(resolve(options.distPath, 'workers/forks.js')).href,
     argv1: resolve(options.distPath, 'workers/forks.js'),
     inspector: needsInspector(options, context),
+    resolveCache: context.resolveCache,
     cpu: process.env.VITEST_POOL_FASTFORKS_CPU,
     // 2 seconds earlier: a file system can have a coarse clock.
     since: performance.timeOrigin - 2000,
@@ -350,7 +353,7 @@ async function acquireHost(options: PoolOptions, context: PoolContext, { reuse =
   // Vitest runs the projects with different maxWorkers one after another. So
   // the limit is the largest maxWorkers of the projects that ran.
   registry.limit = Math.max(registry.limit, projectWorkers(options.project))
-  const key = JSON.stringify([options.execArgv, options.env, needsInspector(options, context)])
+  const key = JSON.stringify([options.execArgv, options.env, needsInspector(options, context), context.resolveCache])
   const deadline = performance.now() + FREE_TIMEOUT
   // Vitest 4 can close during the wait below, and then Vitest waits for this
   // file. So start the file also after the close: releaseHost() stops the

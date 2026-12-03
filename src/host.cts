@@ -12,6 +12,7 @@ import type {
   ControlMessage,
   HostOptions,
   LoadedModule,
+  RequireMark,
   ResolvedModule,
   WorkerMessage,
 } from './protocol.ts'
@@ -67,6 +68,31 @@ const addons: Bridge['addons'] = {
   add: (filename) => void addonFiles.add(filename),
   has: (filename) => addonFiles.has(filename),
 }
+// The wrapper of Module._load() of each Environment (see entry.cts). It is
+// made here, not in the Environment, so that the wrappers of all Environments
+// share their compiled code: a wrapper made in an Environment starts cold in
+// each test file. This process keeps no reference to a wrapper or its mark,
+// so they go away with their Environment.
+const reflectApply = Reflect.apply
+const markRequires: Bridge['markRequires'] = (moduleClass) => {
+  const mark: RequireMark = { request: undefined }
+  const load: unknown = Reflect.get(moduleClass, '_load')
+  if (typeof load !== 'function') return mark
+  Reflect.set(
+    moduleClass,
+    '_load',
+    function _load(this: unknown, request: unknown, parent: unknown, isMain: unknown, options: unknown): unknown {
+      // require() calls Module._load() without options.
+      mark.request = options === undefined && typeof request === 'string' ? request : undefined
+      try {
+        return reflectApply(load, this, [request, parent, isMain, options])
+      } finally {
+        mark.request = undefined
+      }
+    },
+  )
+  return mark
+}
 let run = 0
 
 const entry = join(__dirname, 'entry.cjs')
@@ -94,6 +120,8 @@ function create(id: number, nextRun: number): void {
     forksUrl: options.forksUrl,
     moduleCache,
     addons,
+    resolveCache: options.resolveCache,
+    markRequires,
   }
   addon.global(sid).__vitestPoolFastForks = bridge
   addon.load(sid, LOAD)
