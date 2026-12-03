@@ -14,9 +14,8 @@ permissions:
 # The jobs set check-latest: without it, setup-node uses the 26.x in the tool
 # cache of the runner, which can be older than the latest 26.x.
 #
-# The workflow has no concurrency group, so a run never cancels another run. A
-# cancelled run marks its commit as failed, also if a later run of the same
-# commit passes.
+# No concurrency group: a cancelled run marks its commit as failed, even if a
+# later run of the same commit passes.
 
 jobs:
   # Format, lint, type check, and unit tests, also for the C++ addon.
