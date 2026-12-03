@@ -13,9 +13,9 @@ permissions:
 #
 # The jobs set check-latest: without it, setup-node uses the 26.x in the tool
 # cache of the runner, which can be older than the latest 26.x.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+#
+# No concurrency group: a cancelled run marks its commit as failed, even if a
+# later run of the same commit passes.
 
 jobs:
   # Format, lint, type check, and unit tests, also for the C++ addon.
