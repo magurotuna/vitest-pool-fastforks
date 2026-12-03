@@ -117,10 +117,11 @@ The speed-up is largest when a project has many small test files, because then t
   - The file changes during a run, and a later test file in the same child process loads it.
   - The file system's clock is more than 2 seconds behind the system clock.
   - Test files see different file systems at one path, for example with a virtual file system.
-- The pool also caches which file a `require()` call or an `import` statement in `node_modules` resolves to, for all test files in a child process. It does not use this cache for `require.resolve()`, or while a test replaces `Module._resolveFilename()`. A test file can then get the file that an earlier test file resolved, in these cases:
-  - A test changes `module.paths` of a module in `node_modules`, or adds an extension to `require.extensions`.
+- The pool also caches which file a `require()` call or an `import` statement in `node_modules` resolves to, for all test files in a child process. It does not use this cache for `require.resolve()`, or for a `require()` call while a test replaces `Module._resolveFilename()`. A test file can then get the file that an earlier test file resolved, in these cases:
+  - A test changes `module.paths` of a module in `node_modules`, adds an extension to `require.extensions`, or replaces another function of `Module` that the resolution uses, such as `Module._findPath()`.
+  - A test replaces `Module._resolveFilename()`, and an `import` statement in `node_modules` imports a CommonJS file that the replacement redirects.
   - A test adds, moves, or changes a package in `node_modules`, for example its `package.json` file.
-  - A module that you load with `--require` replaces `Module._resolveFilename()`, and its results change during a run.
+  - A module that you load with `--require` or `--import` replaces `Module._resolveFilename()`, and its results change during a run.
 
   If a test does one of these, set `resolveCache: false`, or run the test file in a separate [project](https://vitest.dev/guide/projects) with `pool: 'forks'`.
 

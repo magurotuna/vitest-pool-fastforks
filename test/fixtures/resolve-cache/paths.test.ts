@@ -34,3 +34,11 @@ test("require.resolve() with the paths option while a hook replaces the conditio
     hooks.deregister()
   }
 })
+
+test("require.resolve() with the paths option after a require() that Node.js answers itself", () => {
+  // The second require() returns from the cache of Node.js before the resolve
+  // hook runs, so only the wrapper of Module._load() clears its mark.
+  expect(importer.require("dep")).toBe("near")
+  expect(importer.require("dep")).toBe("near")
+  expect(importer.resolve("dep", { paths: [otherDir] })).toBe(other)
+})

@@ -82,8 +82,8 @@ const markRequires: Bridge['markRequires'] = (moduleClass) => {
     moduleClass,
     '_load',
     function _load(this: unknown, request: unknown, parent: unknown, isMain: unknown, options: unknown): unknown {
-      // require() calls Module._load() without options.
-      mark.request = options === undefined && typeof request === 'string' ? request : undefined
+      // require() calls Module._load() with isMain false and without options.
+      mark.request = isMain === false && options === undefined && typeof request === 'string' ? request : undefined
       try {
         return reflectApply(load, this, [request, parent, isMain, options])
       } finally {
