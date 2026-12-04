@@ -36,6 +36,9 @@ const FIXTURES = {
   // One child process runs both files, so the second file starts after the
   // first one changed the working directory.
   chdir: ['chdir', ['--maxWorkers=1']],
+  // The setupFiles of lib1 and lib2 change the working directory, as the Vitest
+  // docs suggest for projects. lib3 runs last and has no setupFiles.
+  'chdir-projects': ['chdir-projects', ['--maxWorkers=1']],
   handles: ['handles', []],
   process: ['process', []],
   'hook-globals': ['hook-globals', []],
