@@ -39,6 +39,9 @@ const FIXTURES = {
   // The setupFiles of lib1 and lib2 change the working directory, as the Vitest
   // docs suggest for projects. lib3 runs last and has no setupFiles.
   'chdir-projects': ['chdir-projects', ['--maxWorkers=1']],
+  // One child process runs both files, so the second file starts after the
+  // first one left a keep-alive connection open.
+  fetch: ['fetch', ['--maxWorkers=1']],
   handles: ['handles', []],
   process: ['process', []],
   'hook-globals': ['hook-globals', []],
@@ -95,6 +98,7 @@ const BEFORE = {
   stdin: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   zombie: (dir, pool) => rmSync(join(dir, `pid-${pool}`), { force: true }),
   chdir: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  fetch: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
     if (legacyAddonBuilt) return
@@ -235,8 +239,10 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   // child process, and the later files pass there.
   // chdir: in more than one child process, the second file does not check that
   // the pool changed the working directory back.
+  // fetch: in more than one child process, no file starts after a file that
+  // left a connection open.
   // With another fallback, the forks pool can run the files instead.
-  const childProcesses = { 'host-limit': 2, stdin: 1, chdir: 1 }[name]
+  const childProcesses = { 'host-limit': 2, stdin: 1, chdir: 1, fetch: 1 }[name]
   if (childProcesses !== undefined && pools.includes('fastforks') && fallback === 'error') {
     let pids
     try {
