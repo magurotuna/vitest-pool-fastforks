@@ -30,6 +30,11 @@ const FIXTURES = {
   // One child process runs all files, so the later files get the stdin of a
   // child process that earlier files used.
   stdin: ['stdin', ['--maxWorkers=1']],
+  // One child process runs both files, so the second file starts after the
+  // first one changed TZ, process.env, and the umask. Vitest starts with TZ=UTC.
+  timezone: ['timezone', ['--maxWorkers=1'], { TZ: 'UTC' }],
+  // TZ from the env option.
+  'timezone-env': ['timezone', ['--maxWorkers=1'], { TZ: 'UTC', TZ_FROM_CONFIG: '1' }],
   handles: ['handles', []],
   process: ['process', []],
   'hook-globals': ['hook-globals', []],
@@ -84,6 +89,8 @@ let legacyAddonBuilt = false
 const BEFORE = {
   'host-limit': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   stdin: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  timezone: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'timezone-env': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
     if (legacyAddonBuilt) return
@@ -222,8 +229,10 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   // files in this number of child processes. host-limit: one for each worker.
   // stdin: if the free of a file that reads stdin fails, the pool starts a new
   // child process, and the later files pass there.
+  // timezone: in more than one child process, the second file does not check
+  // that the pool put TZ, process.env, and the umask back.
   // With another fallback, the forks pool can run the files instead.
-  const childProcesses = { 'host-limit': 2, stdin: 1 }[name]
+  const childProcesses = { 'host-limit': 2, stdin: 1, timezone: 1, 'timezone-env': 1 }[name]
   if (childProcesses !== undefined && pools.includes('fastforks') && fallback === 'error') {
     let pids
     try {
