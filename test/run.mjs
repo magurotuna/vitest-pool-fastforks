@@ -27,6 +27,9 @@ const FIXTURES = {
   // the main process after the earlier files end process.stdout and
   // process.stderr.
   stdio: ['stdio', ['--maxWorkers=1']],
+  // One child process runs all files, so the later files get the stdin of a
+  // child process that earlier files used.
+  stdin: ['stdin', ['--maxWorkers=1']],
   handles: ['handles', []],
   process: ['process', []],
   'hook-globals': ['hook-globals', []],
@@ -80,6 +83,7 @@ const OUTPUT = {
 let legacyAddonBuilt = false
 const BEFORE = {
   'host-limit': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  stdin: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
     if (legacyAddonBuilt) return
@@ -214,8 +218,13 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
       console.log(`same ${name} (${base} vs ${pool}, ${summary})`)
     }
   }
+  // Each file of these fixtures writes process.pid, and this pool must run the
+  // files in this number of child processes. host-limit: one for each worker.
+  // stdin: if the free of a file that reads stdin fails, the pool starts a new
+  // child process, and the later files pass there.
   // With another fallback, the forks pool can run the files instead.
-  if (name === 'host-limit' && pools.includes('fastforks') && fallback === 'error') {
+  const childProcesses = { 'host-limit': 2, stdin: 1 }[name]
+  if (childProcesses !== undefined && pools.includes('fastforks') && fallback === 'error') {
     let pids
     try {
       pids = new Set(
@@ -227,11 +236,9 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
       failed = true
       console.log(`FAIL ${name} (fastforks): no pids: ${error.message}`)
     }
-    if (pids && pids.size !== 2) {
+    if (pids && pids.size !== childProcesses) {
       failed = true
-      console.log(
-        `FAIL ${name} (fastforks): child processes that ran the files: ${pids.size}, not 2 (one for each worker)`,
-      )
+      console.log(`FAIL ${name} (fastforks): child processes that ran the files: ${pids.size}, not ${childProcesses}`)
     }
   }
   // Each file that gets the error writes a line, after it checks the error.

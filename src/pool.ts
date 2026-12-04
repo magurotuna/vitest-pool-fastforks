@@ -146,7 +146,10 @@ function spawnHost(
   const child = fork(hostScript, [], {
     execArgv: [...(blob ? ['--snapshot-blob', blob] : []), ...options.execArgv],
     env: { ...options.env, VITEST_POOL_FASTFORKS_HOST: JSON.stringify(hostOptions) },
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    // As in forks, stdin is a pipe that the main process never writes to or
+    // ends, so process.stdin in a test file does not end. Node.js destroys
+    // child.stdin when the child process exits.
+    stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     serialization: 'advanced',
   })
   const host = new Host(child, key, registry)
