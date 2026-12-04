@@ -1,7 +1,7 @@
 // The child process. Creates one Node.js Environment per test file with the
 // addon and runs Vitest's fork entry inside it (entry.cts). Messages from the
 // main process are routed by worker id.
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { getHeapStatistics, setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
@@ -126,8 +126,16 @@ function create(id: number, nextRun: number): void {
   addon.global(sid).__vitestPoolFastForks = bridge
   // If a --require module throws, the addon handles the error as an uncaught
   // exception, and the process exits. If an 'uncaughtException' listener
-  // handles the error, the test file cannot start, so stop this process.
-  if (!addon.load(sid, LOAD)) process.exit(1)
+  // handles the error, the test file cannot start, so stop this process. Write
+  // the cause with writeSync(), because a write to a pipe is asynchronous on
+  // POSIX and can be lost at the exit.
+  if (!addon.load(sid, LOAD)) {
+    writeSync(
+      2,
+      "vitest-pool-fastforks: An error occurred when the environment of a test file started, for example in a --require module. An 'uncaughtException' listener handled the error, so the test file cannot start.\n",
+    )
+    process.exit(1)
+  }
   environments.set(id, s)
   reply({ __fastforks_ctl: 'created', id })
 }
