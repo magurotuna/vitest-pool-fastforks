@@ -46,6 +46,13 @@ const FIXTURES = {
   // earlier file filled.
   'module-register': ['module-register', ['--maxWorkers=1']],
   'crash-on-create': ['crash-on-create', ['--maxWorkers=1']],
+  // A --require or --import module that throws only in the Environment of a
+  // test file. No test file starts, and the output has the error.
+  'preload-throws': ['preload-throws', [], { PRELOAD: 'require' }],
+  'preload-throws-import': ['preload-throws', [], { PRELOAD: 'import' }],
+  // An 'uncaughtException' listener handles the error. No test file starts,
+  // and with this pool, the output has the cause.
+  'preload-throws-listener': ['preload-throws', [], { PRELOAD: 'listener' }],
   'many-projects': ['many-projects', ['--maxWorkers=2']],
   // Each file writes process.pid. This pool must run them in one child process
   // for each of the 2 workers of the project: the first two files start at the
@@ -59,6 +66,14 @@ const FIXTURES = {
   inspector: ['inspector', ['--maxWorkers=1']],
   'coverage-v8': ['coverage', ['--maxWorkers=1', '--coverage.enabled', '--coverage.provider=v8']],
   'coverage-istanbul': ['coverage', ['--maxWorkers=1', '--coverage.enabled', '--coverage.provider=istanbul']],
+}
+
+// Text that the output of each pool must have: [stream, text]. With a third
+// item, only the output of that pool must have the text.
+const OUTPUT = {
+  'preload-throws': [['stderr', 'PRELOAD-THROWS: a --require module throws']],
+  'preload-throws-import': [['stderr', 'PRELOAD-THROWS: an --import module throws']],
+  'preload-throws-listener': [['stderr', "An 'uncaughtException' listener handled the error", 'fastforks']],
 }
 
 // Runs before Vitest starts with each pool.
@@ -110,6 +125,8 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   for (const pool of pools) {
     await BEFORE[name]?.(join(root, 'fixtures', fixture), pool)
     const report = join(dir, `${pool}.json`)
+    // A run that hangs writes no report. Do not read the one of an earlier run.
+    rmSync(report, { force: true })
     const run = spawnSync(
       process.execPath,
       [
@@ -162,6 +179,20 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
         for (const p of [base, pool]) {
           if (!results[p][stream].split(/\r?\n/).includes(text)) diff.push(`${p}: ${text} is missing from ${stream}`)
         }
+      }
+    }
+    for (const [stream, text, only] of OUTPUT[name] ?? []) {
+      for (const p of [base, pool]) {
+        if (only !== undefined && p !== only) continue
+        if (!results[p][stream].includes(text)) diff.push(`${p}: ${text} is missing from ${stream}`)
+      }
+    }
+    // A file that never answers can still give the same results, after the
+    // start timeout of Vitest.
+    for (const p of [base, pool]) {
+      for (const stream of ['stdout', 'stderr']) {
+        if (results[p][stream].includes('Timeout waiting for worker to respond'))
+          diff.push(`${p}: a worker did not respond`)
       }
     }
     // The pool starts a file again in a new child process if an earlier file

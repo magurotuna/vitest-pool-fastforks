@@ -20,7 +20,8 @@ const FLAGS = (1 << 1) | (1 << 9)
 // Creates an Environment, and returns its id and its fs.stat().
 function create(addon) {
   const id = addon.create(FLAGS, [process.execPath, self], [])
-  return { id, guestStat: addon.load(id, `return require('node:fs').stat`) }
+  addon.load(id, `globalThis.guestStat = require('node:fs').stat`)
+  return { id, guestStat: addon.global(id).guestStat }
 }
 
 function busyWait(ms) {
