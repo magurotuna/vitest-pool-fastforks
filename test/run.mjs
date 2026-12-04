@@ -42,6 +42,9 @@ const FIXTURES = {
   'resolve-cache': ['resolve-cache', ['--maxWorkers=1']],
   // Two projects that differ only in the resolveCache option.
   'resolve-cache-option': ['resolve-cache-option', ['--maxWorkers=1']],
+  // One child process runs all files, so a later file sees the cache that an
+  // earlier file filled.
+  'module-register': ['module-register', ['--maxWorkers=1']],
   'crash-on-create': ['crash-on-create', ['--maxWorkers=1']],
   'many-projects': ['many-projects', ['--maxWorkers=2']],
   // Each file writes process.pid. This pool must run them in one child process

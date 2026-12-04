@@ -126,6 +126,8 @@ The speed-up is largest when a project has many small test files, because then t
 
   If a test does one of these, set `resolveCache: false`, or run the test file in a separate [project](https://vitest.dev/guide/projects) with `pool: 'forks'`.
 
+- If a test file calls `module.register()`, the pool removes its module hooks for the rest of that file, so the file loads modules as with `forks`, without the caches above. With `--import tsx` and tsx before 4.21.1, tsx calls `module.register()` in each test file, so each file loses the caches after tsx starts. The pool keeps its hooks if a `--require` module calls `module.register()`, or if you use `--experimental-loader`. In that case, Node.js 26.13 does not strip the types of a `.ts` file that a `module.register()` resolve hook gives the format `commonjs` ([nodejs/node#66998](https://github.com/nodejs/node/issues/66998)). If such a file fails to load with a `SyntaxError`, set `resolveCache: false`.
+
 ## Limitations
 
 - **Coverage with the `v8` provider is not faster than `forks`.** The environments share compiled code, and coverage counts would be wrong, so the pool turns off the V8 compilation cache when the `v8` provider is on. The `istanbul` provider is not affected.
