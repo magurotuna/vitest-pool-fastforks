@@ -33,6 +33,9 @@ const FIXTURES = {
   // One worker. A child process that the first file starts exits after the
   // file ends, and must not stay a zombie.
   zombie: ['zombie', ['--maxWorkers=1']],
+  // One child process runs both files, so the second file starts after the
+  // first one changed the working directory.
+  chdir: ['chdir', ['--maxWorkers=1']],
   handles: ['handles', []],
   process: ['process', []],
   'hook-globals': ['hook-globals', []],
@@ -88,6 +91,7 @@ const BEFORE = {
   'host-limit': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   stdin: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   zombie: (dir, pool) => rmSync(join(dir, `pid-${pool}`), { force: true }),
+  chdir: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
     if (legacyAddonBuilt) return
@@ -226,8 +230,10 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   // files in this number of child processes. host-limit: one for each worker.
   // stdin: if the free of a file that reads stdin fails, the pool starts a new
   // child process, and the later files pass there.
+  // chdir: in more than one child process, the second file does not check that
+  // the pool changed the working directory back.
   // With another fallback, the forks pool can run the files instead.
-  const childProcesses = { 'host-limit': 2, stdin: 1 }[name]
+  const childProcesses = { 'host-limit': 2, stdin: 1, chdir: 1 }[name]
   if (childProcesses !== undefined && pools.includes('fastforks') && fallback === 'error') {
     let pids
     try {
