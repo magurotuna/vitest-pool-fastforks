@@ -50,6 +50,10 @@ const FIXTURES = {
   // experimental.viteModuleRunner: false. One child process runs both files,
   // so the second file starts after the first one mocked modules.
   'no-module-runner': ['no-module-runner', ['--maxWorkers=1']],
+  // One child process runs both files. With --no-isolate, the files share a
+  // worker, so they share globalThis and worker fixtures.
+  isolate: ['isolate', ['--maxWorkers=1'], { ISOLATE: '1' }],
+  'isolate-false': ['isolate', ['--maxWorkers=1', '--no-isolate'], { ISOLATE: '0' }],
   handles: ['handles', []],
   process: ['process', []],
   'hook-globals': ['hook-globals', []],
@@ -110,6 +114,8 @@ const BEFORE = {
   timezone: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'timezone-env': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'no-module-runner': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  isolate: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'isolate-false': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
     if (legacyAddonBuilt) return
@@ -256,6 +262,8 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   // that the pool put TZ, process.env, and the umask back.
   // no-module-runner: in more than one child process, the second file does not
   // check that the mocks of the first file stay in that file.
+  // isolate: a new child process would also give the second file a new
+  // globalThis. With one child process, a new Environment must give it.
   // With another fallback, the forks pool can run the files instead.
   const childProcesses = {
     'host-limit': 2,
@@ -265,6 +273,8 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
     timezone: 1,
     'timezone-env': 1,
     'no-module-runner': 1,
+    isolate: 1,
+    'isolate-false': 1,
   }[name]
   if (childProcesses !== undefined && pools.includes('fastforks') && fallback === 'error') {
     let pids
