@@ -47,6 +47,9 @@ const FIXTURES = {
   timezone: ['timezone', ['--maxWorkers=1'], { TZ: 'UTC' }],
   // TZ from the env option.
   'timezone-env': ['timezone', ['--maxWorkers=1'], { TZ: 'UTC', TZ_FROM_CONFIG: '1' }],
+  // experimental.viteModuleRunner: false. One child process runs both files,
+  // so the second file starts after the first one mocked modules.
+  'no-module-runner': ['no-module-runner', ['--maxWorkers=1']],
   handles: ['handles', []],
   process: ['process', []],
   'hook-globals': ['hook-globals', []],
@@ -106,6 +109,7 @@ const BEFORE = {
   fetch: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   timezone: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'timezone-env': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'no-module-runner': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
     if (legacyAddonBuilt) return
@@ -250,8 +254,18 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   // left a connection open.
   // timezone: in more than one child process, the second file does not check
   // that the pool put TZ, process.env, and the umask back.
+  // no-module-runner: in more than one child process, the second file does not
+  // check that the mocks of the first file stay in that file.
   // With another fallback, the forks pool can run the files instead.
-  const childProcesses = { 'host-limit': 2, stdin: 1, chdir: 1, fetch: 1, timezone: 1, 'timezone-env': 1 }[name]
+  const childProcesses = {
+    'host-limit': 2,
+    stdin: 1,
+    chdir: 1,
+    fetch: 1,
+    timezone: 1,
+    'timezone-env': 1,
+    'no-module-runner': 1,
+  }[name]
   if (childProcesses !== undefined && pools.includes('fastforks') && fallback === 'error') {
     let pids
     try {
