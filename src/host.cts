@@ -30,6 +30,7 @@ interface Environment {
 const options: HostOptions = JSON.parse(process.env.VITEST_POOL_FASTFORKS_HOST!)
 delete process.env.VITEST_POOL_FASTFORKS_HOST
 const addon: Addon = require(options.addon)
+addon.keepSigchldHandler()
 
 // EnvironmentFlags: kOwnsProcessState, and kNoCreateInspector unless the
 // tests need node:inspector (V8 coverage, or the inspector option). Without

@@ -111,4 +111,10 @@ export interface Addon {
    * runningChildren is always false.
    */
   free(id: number, done: (runningChildren: boolean) => void): void
+  /**
+   * On Linux, keeps the SIGCHLD handler of libuv in this process, so that an
+   * addon that installed its own SIGCHLD handler once keeps getting SIGCHLD.
+   * Does nothing on other platforms.
+   */
+  keepSigchldHandler(): void
 }

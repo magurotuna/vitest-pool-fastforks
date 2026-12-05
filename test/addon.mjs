@@ -5,8 +5,9 @@
 //   inner uv_run() did not see the completion of that request.
 // - A normal exit after free(). When the addon destroyed its v8::Global
 //   handles after Node.js disposed the isolate, this check crashed.
-// - free() of an Environment whose child process still runs, or exited. On
-//   Linux, SIGCHLD also stays caught after a child process exits.
+// - free() of an Environment whose child process still runs, or exited.
+// - On Linux, SIGCHLD stays caught after a child process exits, but only after
+//   keepSigchldHandler().
 //
 // Usage: node test/addon.mjs
 import { spawn, spawnSync } from 'node:child_process'
@@ -80,24 +81,35 @@ if (process.platform !== 'win32') {
     )
     addon.global(id).exited.then(() =>
       addon.free(id, (running) => {
-        if (!running) process.exit(0)
+        if (running === false) process.exit(0)
       }),
     )
   }
 }
 
 if (process.platform === 'linux') {
+  // Whether this process catches SIGCHLD.
+  const catchesSigchld = () => {
+    const caught = /^SigCgt:\s*([0-9a-f]+)$/m.exec(readFileSync('/proc/self/status', 'utf8'))
+    return caught !== null && ((BigInt(`0x${caught[1]}`) >> BigInt(SIGCHLD - 1)) & 1n) === 1n
+  }
+  // Runs check after a child process exits, when libuv has stopped its
+  // SIGCHLD watcher.
+  const afterChildExit = (check) => spawn('true').on('exit', () => setImmediate(() => check()))
   // Without the watcher of the addon, libuv sets SIGCHLD to SIG_DFL after the
   // child exits, and an addon that installed a SIGCHLD handler once gets no
   // SIGCHLD any more.
-  CHECKS['SIGCHLD stays caught after a child process exits'] = () => {
-    spawn('true').on('exit', () =>
-      setImmediate(() => {
-        const caught = /^SigCgt:\s*([0-9a-f]+)$/m.exec(readFileSync('/proc/self/status', 'utf8'))
-        if (caught && (BigInt(`0x${caught[1]}`) >> BigInt(SIGCHLD - 1)) & 1n) process.exit(0)
-      }),
-    )
+  CHECKS['SIGCHLD stays caught after a child process exits'] = (addon) => {
+    addon.keepSigchldHandler()
+    afterChildExit(() => {
+      if (catchesSigchld()) process.exit(0)
+    })
   }
+  // The main process of Vitest loads the addon too, and keeps SIG_DFL.
+  CHECKS['loading the addon does not catch SIGCHLD'] = () =>
+    afterChildExit(() => {
+      if (!catchesSigchld()) process.exit(0)
+    })
 }
 
 function describe(child) {

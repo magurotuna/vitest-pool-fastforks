@@ -270,15 +270,18 @@ bool ReapClosedChildren(const std::vector<int>& before, uv_loop_t* loop) {
 }
 #endif
 
+// keepSigchldHandler(): when the loop starts to watch a child process, libuv
+// replaces the SIGCHLD handler without saving the old one. When the last child
+// process ends, it sets SIG_DFL. So an addon that installs a SIGCHLD handler
+// once per process, as tokio does, gets no SIGCHLD after a later test file
+// starts a child process. A watcher that stays active keeps the handler of
+// libuv, and the handler of such an addon calls it. Only the host calls this,
+// because the main process of Vitest also loads the addon. Does nothing if the
+// platform is not Linux, or if a SIGCHLD handler is already installed, for
+// example by a --require module.
+void KeepSigchldHandler(
+    [[maybe_unused]] const FunctionCallbackInfo<Value>& args) {
 #ifdef __linux__
-// When the loop starts to watch a child process, libuv replaces the SIGCHLD
-// handler without saving the old one. When the last child process ends, it
-// sets SIG_DFL. So an addon that installs a SIGCHLD handler once per process,
-// as tokio does, gets no SIGCHLD after a later test file starts a child
-// process. A watcher that stays active keeps the handler of libuv, and the
-// handler of such an addon calls it. Skipped if a SIGCHLD handler is already
-// installed, for example by a --require module.
-void KeepSigchldHandler(uv_loop_t* loop) {
   static bool started = false;
   struct sigaction current;
   if (started || sigaction(SIGCHLD, nullptr, &current) != 0 ||
@@ -287,11 +290,11 @@ void KeepSigchldHandler(uv_loop_t* loop) {
   started = true;
   // Never closed: the loop keeps a pointer to it.
   static uv_signal_t watcher;
-  uv_signal_init(loop, &watcher);
+  uv_signal_init(node::GetCurrentEventLoop(args.GetIsolate()), &watcher);
   uv_signal_start(&watcher, [](uv_signal_t*, int) {}, SIGCHLD);
   uv_unref(reinterpret_cast<uv_handle_t*>(&watcher));
-}
 #endif
+}
 
 struct PendingFree {
   node::Environment* env;
@@ -481,12 +484,10 @@ void Free(const FunctionCallbackInfo<Value>& args) {
 }  // namespace
 
 NODE_MODULE_INIT(/* exports, module, context */) {
-#ifdef __linux__
-  KeepSigchldHandler(node::GetCurrentEventLoop(Isolate::GetCurrent()));
-#endif
   NODE_SET_METHOD(exports, "create", Create);
   NODE_SET_METHOD(exports, "load", Load);
   NODE_SET_METHOD(exports, "call", Call);
   NODE_SET_METHOD(exports, "global", Global);
   NODE_SET_METHOD(exports, "free", Free);
+  NODE_SET_METHOD(exports, "keepSigchldHandler", KeepSigchldHandler);
 }
