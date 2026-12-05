@@ -411,8 +411,11 @@ function releaseHost(host: Host, freed: ControlMessage, memoryLimit: number | un
   // Memory that a test file allocated outside the JavaScript heap, or that
   // V8 does not give back, stays in the child process. So does a leak in the
   // JavaScript heap. Start a new one when it gets large, as a fork would.
+  // Also start a new one if a child process of the test file still runs: after
+  // it exits, it would stay a zombie of this one.
   if (
     registry.closed ||
+    freed.runningChildren === true ||
     overMemoryLimit(freed, memoryLimit ?? registry.memoryLimit) ||
     registry.hosts.size > registry.limit
   ) {

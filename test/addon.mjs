@@ -5,10 +5,13 @@
 //   inner uv_run() did not see the completion of that request.
 // - A normal exit after free(). When the addon destroyed its v8::Global
 //   handles after Node.js disposed the isolate, this check crashed.
+// - free() of an Environment whose child process still runs, or exited. On
+//   Linux, SIGCHLD also stays caught after a child process exits.
 //
 // Usage: node test/addon.mjs
-import { spawnSync } from 'node:child_process'
-import { stat } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { readFileSync, stat } from 'node:fs'
+import { constants } from 'node:os'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
@@ -16,11 +19,13 @@ const self = fileURLToPath(import.meta.url)
 const addonPath = fileURLToPath(new URL('../build/Release/fastforks.node', import.meta.url))
 // EnvironmentFlags: kOwnsProcessState and kNoCreateInspector, as in host.cts.
 const FLAGS = (1 << 1) | (1 << 9)
+const { SIGCHLD } = constants.signals
 
-// Creates an Environment, and returns its id and its fs.stat().
-function create(addon) {
+// Creates an Environment that runs source, and returns its id and its
+// fs.stat().
+function create(addon, source = '') {
   const id = addon.create(FLAGS, [process.execPath, self], [])
-  addon.load(id, `globalThis.guestStat = require('node:fs').stat`)
+  addon.load(id, `globalThis.guestStat = require('node:fs').stat; ${source}`)
   return { id, guestStat: addon.global(id).guestStat }
 }
 
@@ -52,6 +57,47 @@ const CHECKS = {
     })
     // The child process exits when the event loop has no more work.
   },
+}
+
+if (process.platform !== 'win32') {
+  // done(true) makes the pool stop the host, so that the child does not stay
+  // a zombie of the host after it exits.
+  CHECKS['free() reports a child process that still runs'] = (addon) => {
+    const { id } = create(
+      addon,
+      `globalThis.child = require('node:child_process').spawn('sleep', ['5'], { stdio: 'ignore' })`,
+    )
+    const { pid } = addon.global(id).child
+    addon.free(id, (running) => {
+      process.kill(pid)
+      if (running) process.exit(0)
+    })
+  }
+  CHECKS['free() does not report a child process that exited'] = (addon) => {
+    const { id } = create(
+      addon,
+      `globalThis.exited = require('node:events').once(require('node:child_process').spawn('true'), 'exit')`,
+    )
+    addon.global(id).exited.then(() =>
+      addon.free(id, (running) => {
+        if (!running) process.exit(0)
+      }),
+    )
+  }
+}
+
+if (process.platform === 'linux') {
+  // Without the watcher of the addon, libuv sets SIGCHLD to SIG_DFL after the
+  // child exits, and an addon that installed a SIGCHLD handler once gets no
+  // SIGCHLD any more.
+  CHECKS['SIGCHLD stays caught after a child process exits'] = () => {
+    spawn('true').on('exit', () =>
+      setImmediate(() => {
+        const caught = /^SigCgt:\s*([0-9a-f]+)$/m.exec(readFileSync('/proc/self/status', 'utf8'))
+        if (caught && (BigInt(`0x${caught[1]}`) >> BigInt(SIGCHLD - 1)) & 1n) process.exit(0)
+      }),
+    )
+  }
 }
 
 function describe(child) {
