@@ -243,13 +243,11 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
       }
     }
     // A file that never answers can still give the same results, after the
-    // start timeout of Vitest.
-    for (const p of [base, pool]) {
-      for (const stream of ['stdout', 'stderr']) {
-        if (results[p][stream].includes('Timeout waiting for worker to respond'))
-          diff.push(`${p}: a worker did not respond`)
-      }
-    }
+    // start timeout of Vitest. Vitest 4.0.9 also times out with forks in
+    // exit-parallel, so report only a timeout that the base pool does not have.
+    const timedOut = (p) =>
+      ['stdout', 'stderr'].some((stream) => results[p][stream].includes('Timeout waiting for worker to respond'))
+    if (timedOut(pool) && !timedOut(base)) diff.push(`${pool}: a worker did not respond`)
     // The pool starts a file again in a new child process if an earlier file
     // crashed the child process. It also starts again without the startup
     // snapshot if a child process that used the snapshot exited before it was
