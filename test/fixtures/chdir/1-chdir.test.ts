@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, realpathSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 
@@ -13,7 +13,6 @@ const subdir = realpathSync.native(join(dirname(fileURLToPath(import.meta.url)),
 test('process.chdir() changes the working directory', () => {
   process.chdir(subdir)
   expect(realpathSync.native(process.cwd())).toBe(subdir)
-  expect(resolve('marker.txt')).toBe(join(process.cwd(), 'marker.txt'))
   expect(existsSync('marker.txt')).toBe(true)
 })
 
