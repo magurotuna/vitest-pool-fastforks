@@ -14,5 +14,8 @@ test("process.env.TZ changes the time zone of Date", () => {
 
 test("a file can change process.env and the umask", () => {
   process.env.FASTFORKS_FIXTURE = "changed"
-  process.umask(0o077)
+  // Flip the write bit of the owner, which Windows also keeps.
+  const umask = Number.parseInt(process.env.MAIN_UMASK ?? "", 8) ^ 0o200
+  process.umask(umask)
+  expect(process.umask(umask)).toBe(umask)
 })
