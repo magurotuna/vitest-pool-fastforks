@@ -54,6 +54,12 @@ const FIXTURES = {
   // worker, so they share globalThis and worker fixtures.
   isolate: ['isolate', ['--maxWorkers=1'], { ISOLATE: '1' }],
   'isolate-false': ['isolate', ['--maxWorkers=1', '--no-isolate'], { ISOLATE: '0' }],
+  // One child process runs both files, and each file starts a child process
+  // that covers one branch of src/child.mjs.
+  'coverage-subprocess': [
+    'coverage-subprocess',
+    ['--maxWorkers=1', '--coverage.enabled', '--coverage.provider=v8', '--coverage.autoAttachSubprocess'],
+  ],
   handles: ['handles', []],
   process: ['process', []],
   'hook-globals': ['hook-globals', []],
@@ -116,6 +122,7 @@ const BEFORE = {
   'no-module-runner': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   isolate: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'isolate-false': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'coverage-subprocess': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
     if (legacyAddonBuilt) return
@@ -151,6 +158,9 @@ const out = resolve(values.out ?? join(root, '.results'))
 const pools = values.pools.split(',')
 const fallback = process.env.FASTFORKS_FALLBACK ?? 'error'
 const vitest = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs')
+const vitestMajor = Number(
+  JSON.parse(readFileSync(join(dirname(vitest), 'package.json'), 'utf8')).version.split('.')[0],
+)
 
 let failed = false
 for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
@@ -217,6 +227,15 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
         }
       }
     }
+    // The child process of each file covers one branch. Without coverage of
+    // child processes, both pools give the same zero counts. Vitest 4 has no
+    // coverage.autoAttachSubprocess.
+    if (name === 'coverage-subprocess' && vitestMajor >= 5) {
+      for (const p of [base, pool]) {
+        const branches = JSON.stringify(JSON.parse(results[p].coverage['child.mjs'] ?? '{}').b?.['0'])
+        if (branches !== '[1,1]') diff.push(`${p}: branch counts of child.mjs: ${branches}, not [1,1]`)
+      }
+    }
     for (const [stream, text, only] of OUTPUT[name] ?? []) {
       for (const p of [base, pool]) {
         if (only !== undefined && p !== only) continue
@@ -264,6 +283,8 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   // check that the mocks of the first file stay in that file.
   // isolate: a new child process would also give the second file a new
   // globalThis. With one child process, a new Environment must give it.
+  // coverage-subprocess: the second file must run in the same child process,
+  // after the pool reset process.env.
   // With another fallback, the forks pool can run the files instead.
   const childProcesses = {
     'host-limit': 2,
@@ -275,6 +296,7 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
     'no-module-runner': 1,
     isolate: 1,
     'isolate-false': 1,
+    'coverage-subprocess': 1,
   }[name]
   if (childProcesses !== undefined && pools.includes('fastforks') && fallback === 'error') {
     let pids
