@@ -9,6 +9,11 @@ appendFileSync(new URL(`./pids-${process.env.POOL}`, import.meta.url), `${proces
 vi.mock("./dep.ts", () => ({ value: "mocked" }))
 vi.mock("pathe", () => ({ basename: () => "mocked" }))
 
+// The module runner provides import.meta.env.
+test("the file runs without the module runner", () => {
+  expect("env" in import.meta).toBe(false)
+})
+
 test("vi.mock replaces a local module", () => {
   expect(value).toBe("mocked")
 })
