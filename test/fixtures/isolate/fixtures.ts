@@ -11,5 +11,8 @@ export function countFile(): number {
   return globalThis.__fastforksFiles
 }
 
-// The number of files at the time that the worker fixture was set up.
-export const test = base.extend("setUpAt", { scope: "worker" }, () => globalThis.__fastforksFiles)
+// The number of files at the time that the worker fixture was set up. The
+// object syntax also works on Vitest 4.
+export const test = base.extend({
+  setUpAt: [async ({}, use) => use(globalThis.__fastforksFiles), { scope: "worker" }],
+})
