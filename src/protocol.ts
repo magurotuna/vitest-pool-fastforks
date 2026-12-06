@@ -29,6 +29,8 @@ export interface ControlMessage {
   rss?: number
   /** In 'freed': the JavaScript heap of the child process after it freed the Environment. */
   heap?: { used: number; limit: number }
+  /** In 'freed': a child process that the Environment started still runs. */
+  runningChildren?: boolean
   /** In 'create': the run. A child process clears its module cache when it changes. */
   run?: number
 }
@@ -105,7 +107,14 @@ export interface Addon {
   global(id: number): Record<string, unknown>
   /**
    * Frees the Environment after uv_run() returns, and then calls done. If id is
-   * not a live Environment, does nothing and does not call done.
+   * not a live Environment, does nothing and does not call done. On Windows,
+   * runningChildren is always false.
    */
-  free(id: number, done: () => void): void
+  free(id: number, done: (runningChildren: boolean) => void): void
+  /**
+   * On Linux, keeps the SIGCHLD handler of libuv in this process, so that an
+   * addon that installed its own SIGCHLD handler once keeps getting SIGCHLD.
+   * Does nothing on other platforms.
+   */
+  keepSigchldHandler(): void
 }

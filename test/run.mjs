@@ -30,6 +30,9 @@ const FIXTURES = {
   // One child process runs all files, so the later files get the stdin of a
   // child process that earlier files used.
   stdin: ['stdin', ['--maxWorkers=1']],
+  // One worker. A child process that the first file starts exits after the
+  // file ends, and must not stay a zombie.
+  zombie: ['zombie', ['--maxWorkers=1']],
   handles: ['handles', []],
   process: ['process', []],
   'hook-globals': ['hook-globals', []],
@@ -84,6 +87,7 @@ let legacyAddonBuilt = false
 const BEFORE = {
   'host-limit': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   stdin: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  zombie: (dir, pool) => rmSync(join(dir, `pid-${pool}`), { force: true }),
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
     if (legacyAddonBuilt) return

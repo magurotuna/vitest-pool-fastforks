@@ -7,6 +7,13 @@
 #include <uv.h>
 #include <v8.h>
 
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/wait.h>
+#endif
+
+#include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -228,6 +235,67 @@ void FreeNow(Isolate* isolate, node::Environment* env) {
   node::FreeEnvironment(env);
 }
 
+#ifndef _WIN32
+// The PIDs of the child processes that the loop still waits for.
+std::vector<int> RunningChildren(uv_loop_t* loop) {
+  std::vector<int> pids;
+  uv_walk(
+      loop,
+      [](uv_handle_t* handle, void* arg) {
+        if (handle->type != UV_PROCESS || !uv_is_active(handle)) return;
+        int pid = reinterpret_cast<uv_process_t*>(handle)->pid;
+        if (pid > 0) static_cast<std::vector<int>*>(arg)->push_back(pid);
+      },
+      &pids);
+  return pids;
+}
+
+// FreeEnvironment() closes the handles of the child processes of the
+// Environment, and libuv calls waitpid() only for open handles. So a child
+// that exits later would stay a zombie of the host. Reaps the children of
+// these closed handles that exited, and returns true if one still runs. The
+// pool then stops the host, and init reaps the child, as with forks.
+bool ReapClosedChildren(const std::vector<int>& before, uv_loop_t* loop) {
+  std::vector<int> after = RunningChildren(loop);
+  bool running = false;
+  for (int pid : before) {
+    if (std::find(after.begin(), after.end(), pid) != after.end()) continue;
+    int r;
+    do {
+      r = waitpid(pid, nullptr, WNOHANG);
+    } while (r == -1 && errno == EINTR);
+    if (r == 0) running = true;
+  }
+  return running;
+}
+#endif
+
+// keepSigchldHandler(): when the loop starts to watch a child process, libuv
+// replaces the SIGCHLD handler without saving the old one. When the last child
+// process ends, it sets SIG_DFL. So an addon that installs a SIGCHLD handler
+// once per process, as tokio does, gets no SIGCHLD after a later test file
+// starts a child process. A watcher that stays active keeps the handler of
+// libuv, and the handler of such an addon calls it. Only the host calls this,
+// because the main process of Vitest also loads the addon. Does nothing if the
+// platform is not Linux, or if a SIGCHLD handler is already installed, for
+// example by a --require module.
+void KeepSigchldHandler(
+    [[maybe_unused]] const FunctionCallbackInfo<Value>& args) {
+#ifdef __linux__
+  static bool started = false;
+  struct sigaction current;
+  if (started || sigaction(SIGCHLD, nullptr, &current) != 0 ||
+      current.sa_handler != SIG_DFL)
+    return;
+  started = true;
+  // Never closed: the loop keeps a pointer to it.
+  static uv_signal_t watcher;
+  uv_signal_init(node::GetCurrentEventLoop(args.GetIsolate()), &watcher);
+  uv_signal_start(&watcher, [](uv_signal_t*, int) {}, SIGCHLD);
+  uv_unref(reinterpret_cast<uv_handle_t*>(&watcher));
+#endif
+}
+
 struct PendingFree {
   node::Environment* env;
   v8::Global<v8::Function> done;
@@ -365,22 +433,31 @@ void FreeTask::Run() {
   while (!d->queue.empty()) {
     PendingFree pending = std::move(d->queue.front());
     d->queue.erase(d->queue.begin());
+    bool running = false;
+#ifdef _WIN32
     FreeNow(isolate, pending.env);
+#else
+    std::vector<int> children = RunningChildren(d->loop);
+    FreeNow(isolate, pending.env);
+    running = ReapClosedChildren(children, d->loop);
+#endif
     v8::HandleScope scope(isolate);
     Local<v8::Function> done = pending.done.Get(isolate);
+    Local<Value> argv[] = {v8::Boolean::New(isolate, running)};
     // An exception in done() is an uncaught exception of the host.
     (void)node::MakeCallback(isolate,
                              done->GetCreationContextChecked(isolate)->Global(),
                              done,
-                             0,
-                             nullptr,
+                             1,
+                             argv,
                              {0, 0});
   }
   d->draining = false;
 }
 
 // free(id, done): queues the Environment, frees it after uv_run() returns (see
-// Deferred), and then calls done(). Does nothing for an id that is not live.
+// Deferred), and then calls done(running). running is true if a child process
+// of the Environment still runs. Does nothing for an id that is not live.
 void Free(const FunctionCallbackInfo<Value>& args) {
   node::Environment* env = GetEnv(args);
   if (env == nullptr) return;
@@ -412,4 +489,5 @@ NODE_MODULE_INIT(/* exports, module, context */) {
   NODE_SET_METHOD(exports, "call", Call);
   NODE_SET_METHOD(exports, "global", Global);
   NODE_SET_METHOD(exports, "free", Free);
+  NODE_SET_METHOD(exports, "keepSigchldHandler", KeepSigchldHandler);
 }

@@ -30,6 +30,7 @@ interface Environment {
 const options: HostOptions = JSON.parse(process.env.VITEST_POOL_FASTFORKS_HOST!)
 delete process.env.VITEST_POOL_FASTFORKS_HOST
 const addon: Addon = require(options.addon)
+addon.keepSigchldHandler()
 
 // EnvironmentFlags: kOwnsProcessState, and kNoCreateInspector unless the
 // tests need node:inspector (V8 coverage, or the inspector option). Without
@@ -234,13 +235,13 @@ function free(id: number): void {
   }
   // The Environment can run callbacks, and change the process state, until the
   // addon frees it. So restore the process state and reply after the free.
-  addon.free(s.sid, () => {
+  addon.free(s.sid, (running) => {
     restoreProcessState()
-    replyFreed(id)
+    replyFreed(id, running)
   })
 }
 
-function replyFreed(id: number): void {
+function replyFreed(id: number, runningChildren = false): void {
   if (contextsLog && gc) {
     gc()
     const heap = getHeapStatistics()
@@ -262,6 +263,7 @@ function replyFreed(id: number): void {
   reply({
     __fastforks_ctl: 'freed',
     id,
+    runningChildren,
     rss: process.memoryUsage.rss(),
     heap: { used: heap.used_heap_size, limit: heap.heap_size_limit },
   })
