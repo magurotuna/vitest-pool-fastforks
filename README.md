@@ -76,7 +76,7 @@ fastForks({
 | `snapshot`     | `true`                                                                                                                                                                                         | Start the child processes from a [startup snapshot](https://nodejs.org/api/v8.html#startup-snapshot-api) that has the Node.js built-in modules that Vitest uses. The pool builds the snapshot on the first run (about 0.4 seconds) and keeps it in the temporary directory of the operating system.                                                                                       |
 | `memoryLimit`  | The memory of the system, or the memory limit that Node.js reports for the process (`process.constrainedMemory()`) if it is lower (half of it in watch mode), divided by the number of workers | When a child process uses more memory (RSS) than this after a test file, the pool stops it and starts a new one. Bytes, or a percentage of the memory of the system, such as `'10%'`. Apart from this limit, the pool also stops a child process when its JavaScript heap, with garbage that the GC did not collect yet, uses more than half of the heap limit of V8 (`heap_size_limit`). |
 | `inspector`    | `false`                                                                                                                                                                                        | Create each test file's environment with a V8 inspector, so that tests can use [`node:inspector`](https://nodejs.org/api/inspector.html). Like coverage with the `v8` provider, which always turns it on, this turns off the V8 compilation cache, so the run is slower.                                                                                                                  |
-| `resolveCache` | `true`                                                                                                                                                                                         | Share the resolved modules in `node_modules` between the test files of a child process. With `false`, Node.js resolves every module, as with `forks`. In 4 projects of the [benchmark](#benchmark) (readest, Material UI, Vuetify, and Vitest), `false` used 4 % to 21 % more CPU time. For the cases that need `false`, see [Differences from `forks`](#differences-from-forks).         |
+| `resolveCache` | `true`                                                                                                                                                                                         | Share the resolved modules in `node_modules` between the test files of a child process. With `false`, Node.js resolves every module, as with `forks`. In 4 projects of the [benchmark](#results) (readest, Material UI, Vuetify, and Vitest), `false` used 4 % to 21 % more CPU time. For the cases that need `false`, see [Differences from `forks`](#differences-from-forks).           |
 
 To use the `forks` pool without changing the config, set the environment variable `VITEST_POOL_FASTFORKS=0`.
 
@@ -180,23 +180,7 @@ node test/close.mjs   # Check that closing Vitest stops the child processes.
 node test/addon.mjs   # Check the native addon without Vitest.
 ```
 
-### Benchmark
-
-The numbers in [Results](#results) come from `bench/`. It needs a Debian machine with 16 CPUs, 32 GiB of memory, and 100 GB of disk, with nothing else running. Everything goes to `/data/fastforks` (set `BENCH` to change it).
-
-1. Clone this repository on the machine, and check out the commit to measure.
-2. Run `bash bench/setup.sh`. It installs Node.js, builds this package, and sets up each project at a fixed commit.
-3. Run `bash bench/bench.sh`. It takes about 6 hours, and writes `/data/fastforks/raw/<time>/results.json`. It prints a warning if a file fails with only one pool. Check each warning before you use the numbers.
-4. On your computer, copy `results.json` to `docs/results.json` in a checkout of this repository. Then run `npm ci`, `npx vp fmt docs/results.json`, and `node scripts/results-chart.ts`. The script writes the chart and the numbers in the Results section.
-
-### Releases
-
-1. Open a pull request that sets the version in `package.json` and `package-lock.json`. The body of the pull request becomes the release note, so write it for users.
-2. Merge the pull request. `release.yml` creates the tag, and `prebuild.yml` builds and tests the package on each platform and stages the version on npm.
-3. Approve the `publish` job on GitHub, and then approve the staged version on npmjs.com with 2FA.
-4. Publish the draft GitHub Release that the `release` job created.
-
-A `v*` tag cannot be deleted. If the release run fails because of a bug, fix the bug and release the next version. If the tag exists but no `prebuild.yml` run started, run `gh workflow run prebuild.yml --ref v<version> -f platforms=all`.
+For the benchmark and the release steps, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
