@@ -10,6 +10,18 @@ A [Vitest](https://vitest.dev/) pool that isolates every test file like the [`fo
 > [!WARNING]
 > This pool is experimental. Use it with Vitest's `forks` pool as the reference: if a test behaves differently, please report it.
 
+## Is this pool for you?
+
+| Your config                                                                                                                    |  Faster?  | Why                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------ | :-------: | ----------------------------------------------------------------------------------------------------------------------------------- |
+| The defaults: `pool: 'forks'` and `isolate: true`                                                                              |  ✅ Yes   | Vitest starts each test file in a new process. This pool makes that start faster.                                                   |
+| [`isolate: false`](https://vitest.dev/config/isolate)                                                                          |   ❌ No   | Vitest does not start each test file in a new process, so there is little to make faster.                                           |
+| [`pool: 'vmForks'`](https://vitest.dev/config/pool#vmforks) or [`pool: 'vmThreads'`](https://vitest.dev/config/pool#vmthreads) |   ❌ No   | These pools also do not start each test file in a new process. They can be faster than this pool.                                   |
+| Coverage with the `v8` provider                                                                                                | ➖ Little | For correct coverage counts, this pool must turn off the V8 compilation cache. With coverage, this pool loses most of its speed-up. |
+| Few, long test files                                                                                                           | ➖ Little | The tests themselves take most of the time.                                                                                         |
+
+If you use `isolate: false`, `vmForks`, or `vmThreads` only for speed, try this pool: it isolates every test file like `forks`, and runs faster.
+
 ## How it works
 
 The `forks` pool starts a new Node.js process for every test file. This pool starts fewer processes and reuses them, usually one for each worker. In a process, each test file runs in a new [Node.js environment](https://nodejs.org/api/embedding.html): a second instance of Node.js in the same process, with its own global object, module cache, `process` object, and timers. When the file ends, the pool frees the environment and resets the working directory, the environment variables, and the umask. The next file starts in a new environment.
@@ -132,9 +144,7 @@ The speed-up is largest when a project has many small test files, because then t
 
 ## Limitations
 
-- **Coverage with the `v8` provider is not faster than `forks`.** The environments share compiled code, and coverage counts would be wrong, so the pool turns off the V8 compilation cache when the `v8` provider is on. The `istanbul` provider is not affected.
 - **Debugging** (`--inspect`, `--inspect-brk`) uses a new process for each test file, like `forks`, because an environment has no debugger connection.
-- **Few, long test files** gain little, or run slightly slower. In Instructure UI above (20 files), the run time is mostly the tests themselves.
 - **Native addons** can fail, because a child process runs more than one test file and frees the environment of each file. The `forks` pool starts a new process for each file, so it does not have these problems.
   - An addon that does not support more than one context in a process (an addon that uses `NODE_MODULE()` instead of [`NODE_MODULE_INIT()`](https://nodejs.org/api/addons.html#context-aware-addons)) loads only once in a child process, because Node.js does not unload an addon when an environment ends. A later test file that loads the addon fails with `Module did not self-register` ([node-java](https://github.com/joeferner/node-java) 0.19.0). The pool adds the cause to this error.
   - An addon that does not clean up when its Node.js environment ends, as the [Node.js documentation](https://nodejs.org/api/addons.html#worker-support) describes, can cause a memory leak or a crash. The child process can keep the memory of each earlier test file (`re2` 1.27.0 and 1.27.1; 1.27.2 fixes this), or crash in a later test file (`isolated-vm` 7.0.1).
@@ -143,11 +153,6 @@ The speed-up is largest when a project has many small test files, because then t
   - An addon built with [napi-rs](https://napi.rs) (the `napi` crate before 3.16.2) can keep state for each thread, so a test file can get the state of an earlier file and fail or crash (`@rspack/core` 2.3.1 with `napi` 3.10.5 crashes, and the rolldown binding of Vite+ 1.7.0 with `napi` 3.14.2 fails with `Failed to unwrap exclusive reference`). `napi` 3.16.2 and later keep this state for each Node.js environment ([napi-rs#3689](https://github.com/napi-rs/napi-rs/pull/3689)), but they are not tested with this pool yet.
   - An addon that uses C++ exceptions of node-addon-api, and does not define `NODE_API_SWALLOW_UNTHROWABLE_EXCEPTIONS`, can abort the child process when its async work ends while the pool frees the environment of a test file (`bcrypt` 6.0.0, if a test file does not wait for a hash). The output has `terminate called after throwing an instance of 'Napi::Error'`. The results of the file are not lost. To avoid the abort, wait for the async work in the test that starts it.
   - If an addon causes one of these problems, run the test files that use it in a separate [project](https://vitest.dev/guide/projects) with `pool: 'forks'`. For a memory leak, a lower `memoryLimit` also helps.
-- The [`threads`](https://vitest.dev/config/pool#threads), [`vmThreads`](https://vitest.dev/config/pool#vmthreads), and [`vmForks`](https://vitest.dev/config/pool#vmforks) pools are not changed. This pool replaces only `forks`.
-
-## Choosing a pool
-
-`vmForks` and [`isolate: false`](https://vitest.dev/config/isolate) can be faster than this pool. They run the test files in a way that differs from `forks`, and in the projects above, some tests that pass with `forks` failed with them (for example, 83 and 537 test files in readest). Use this pool if you want the results of `forks` in less time.
 
 ## Troubleshooting
 
