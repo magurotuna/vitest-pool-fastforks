@@ -20,7 +20,7 @@ A [Vitest](https://vitest.dev/) pool that isolates every test file like the [`fo
 | Coverage with the `v8` provider                                                                                                |   ❌ No   | Correct coverage counts need the V8 compilation cache to be off, and in our measurements, runs with coverage were not faster than `forks`. |
 | Few, long test files                                                                                                           | ➖ Little | The tests themselves take most of the time.                                                                                                |
 
-In the projects in [Results](#results), some tests that pass with `forks` failed with `vmForks` or `isolate: false` (for example, 83 and 537 test files in readest). If you use one of them only for speed, this pool isolates each test file like `forks`, at a lower cost.
+If you use `isolate: false`, `vmForks`, or `vmThreads` only for speed, try this pool: it isolates every test file like `forks`, and runs faster.
 
 ## How it works
 
