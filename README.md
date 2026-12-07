@@ -165,22 +165,7 @@ The speed-up is largest when a project has many small test files, because then t
 
 ## Development
 
-You need Node.js v26.11.0 or later, Python, a C++ compiler (for the native addon), and clang-format 21 (to format the addon). If you use Nix with direnv, run `direnv allow` to get them from `flake.nix`.
-
-```sh
-npm ci
-npm run build:js      # Build dist/ with vp pack.
-npm run build         # Build the native addon with node-gyp.
-npm run check         # Format, lint, and type check with vp check.
-npm run check:cc      # Check the format of the addon with clang-format.
-npm run test:unit     # Unit tests with vp test.
-npm test              # Run each fixture with forks and with this pool, and compare.
-node test/watch.mjs   # Compare watch mode.
-node test/close.mjs   # Check that closing Vitest stops the child processes.
-node test/addon.mjs   # Check the native addon without Vitest.
-```
-
-For the benchmark and the release steps, see [CONTRIBUTING.md](CONTRIBUTING.md).
+To build, test, benchmark, or release this package, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
