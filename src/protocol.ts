@@ -11,6 +11,8 @@ export interface HostOptions {
   argv1: string
   /** Create the Environments with an inspector (for V8 coverage). */
   inspector: boolean
+  /** Coverage uses a provider other than istanbul. */
+  coverage: boolean
   /** Share the resolved modules between the Environments (the resolveCache option). */
   resolveCache: boolean
   /** Measurement only: a path prefix for the CPU time of the process. */

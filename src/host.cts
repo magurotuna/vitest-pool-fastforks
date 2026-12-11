@@ -179,6 +179,11 @@ const flags = [...splitNodeOptions(process.env.NODE_OPTIONS ?? ''), ...process.e
 // 30-60 ms for each file: on 4 busy CPUs, that made runs of short test files
 // up to 17% slower. With the threshold, a child process with little garbage
 // per file runs few GCs.
+//
+// With V8 coverage, each test file starts and stops precise coverage. V8 walks
+// every object in the heap both when precise coverage starts and when it stops.
+// Run a full GC after each free so that those walks do not scan the garbage of
+// earlier files.
 const GC_GROWTH = 128 * 1024 * 1024
 const gc = takeGc()
 // The heap after the last GC, or when this process started. If V8 collected
@@ -219,7 +224,7 @@ function collectGarbage(): void {
   if (!gc) return
   const used = heapInUse()
   heapBase = Math.min(heapBase, used)
-  if (used - heapBase < GC_GROWTH) return
+  if (!options.coverage && used - heapBase < GC_GROWTH) return
   gc()
   heapBase = heapInUse()
 }

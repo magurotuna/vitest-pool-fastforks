@@ -68,6 +68,9 @@ const FIXTURES = {
   // The child process runs a GC after each of these files, so each file starts
   // with a small heap. gc stays hidden from the files.
   'gc-after-free': ['gc-after-free', ['--maxWorkers=1']],
+  // With V8 coverage, the child process runs a GC after each free, even if the
+  // heap grew by less than 128 MiB.
+  'coverage-gc': ['coverage-gc', ['--maxWorkers=1', '--coverage.enabled', '--coverage.provider=v8']],
   // With these flags, the child process takes no gc, and does not crash.
   'gc-flags': ['gc-flags', []],
   changing: ['changing', ['--maxWorkers=1']],
