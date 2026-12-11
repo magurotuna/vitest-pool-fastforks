@@ -15,6 +15,7 @@ import { readFileSync, stat } from 'node:fs'
 import { constants } from 'node:os'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { getHeapStatistics } from 'node:v8'
 
 const self = fileURLToPath(import.meta.url)
 const addonPath = fileURLToPath(new URL('../build/Release/fastforks.node', import.meta.url))
@@ -57,6 +58,56 @@ const CHECKS = {
       process.exitCode = 0
     })
     // The child process exits when the event loop has no more work.
+  },
+  'externalString() decodes UTF-8 like TextDecoder across views and buffers'(addon) {
+    const decoder = new TextDecoder()
+    const cases = [
+      Buffer.alloc(0),
+      Buffer.from('export const value = 1234567890\n'),
+      Buffer.from('Latin-1: café © £ ÿ \u00a0'),
+      Buffer.from('BMP: 日本語 — ✓ ☃ \ufffd'),
+      Buffer.from('Astral: 🚀🎉 𝕏 𐍈'),
+      Buffer.from([0x80]),
+      Buffer.from([0xc0, 0xaf]),
+      Buffer.from([0xe0, 0x80, 0x80]),
+      Buffer.from([0xed, 0xa0, 0x80]),
+      Buffer.from([0xf4, 0x90, 0x80, 0x80]),
+      Buffer.from([0xe2, 0x82]),
+      Buffer.from([0xf0, 0x9f, 0x9a]),
+      Buffer.from([0xf0, 0x9f, 0x41]),
+    ]
+    for (const buf of cases) {
+      if (addon.externalString(buf) !== decoder.decode(buf)) process.exit(1)
+    }
+    const padded = Buffer.from('xx🚀caféxx')
+    const slice = padded.subarray(2, padded.length - 2)
+    const view = new DataView(padded.buffer, padded.byteOffset + 2, padded.length - 4)
+    if (addon.externalString(slice) !== '🚀café') process.exit(1)
+    if (addon.externalString(view) !== '🚀café') process.exit(1)
+    const ab = new Uint8Array([0x61, 0x62, 0x63]).buffer
+    const sab = new SharedArrayBuffer(2)
+    new Uint8Array(sab).set([0x6f, 0x6b])
+    if (addon.externalString(ab) !== 'abc') process.exit(1)
+    if (addon.externalString(sab) !== 'ok') process.exit(1)
+    const detached = new ArrayBuffer(4)
+    const detachedView = new Uint8Array(detached)
+    structuredClone(detached, { transfer: [detached] })
+    if (addon.externalString(detached) !== '') process.exit(1)
+    if (addon.externalString(detachedView) !== '') process.exit(1)
+    if (addon.externalString('kept') !== 'kept') process.exit(1)
+    if (addon.externalString(null) !== undefined) process.exit(1)
+    for (let i = 0; i < 1000; i++) {
+      const bytes = new Uint8Array(i % 73)
+      for (let j = 0; j < bytes.length; j++) bytes[j] = (i * 131 + j * 17) & 0xff
+      if (addon.externalString(bytes) !== decoder.decode(bytes)) process.exit(1)
+    }
+    const large = Buffer.alloc(4 * 1024 * 1024, 0x61)
+    const heapBefore = getHeapStatistics().used_heap_size
+    const external = addon.externalString(large)
+    const heapDelta = getHeapStatistics().used_heap_size - heapBefore
+    if (external.length !== large.length || external[0] !== 'a' || external.at(-1) !== 'a') process.exit(1)
+    if (heapDelta > 64 * 1024) process.exit(1)
+    process.exit(0)
   },
 }
 
