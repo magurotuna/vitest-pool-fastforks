@@ -52,9 +52,9 @@ interface SharedState {
 const hostScript = fileURLToPath(new URL('./host.cjs', import.meta.url))
 
 // The child processes of each Vitest instance. A child process keeps the
-// execArgv, the env, the inspector and resolveCache settings, and the output
-// streams that it started with, so an idle child process runs only test files
-// with the same key.
+// execArgv, the env, the inspector, coverage, and resolveCache settings, and
+// the output streams that it started with, so an idle child process runs only
+// test files with the same key.
 //
 // Vite can load this module once per config file (a project config that
 // imports the pool from outside node_modules). Keep one state per process,
@@ -138,6 +138,7 @@ function spawnHost(
     forksUrl: pathToFileURL(resolve(options.distPath, 'workers/forks.js')).href,
     argv1: resolve(options.distPath, 'workers/forks.js'),
     inspector: needsInspector(options, context),
+    coverage: usesInspectorCoverage(options),
     resolveCache: context.resolveCache,
     cpu: process.env.VITEST_POOL_FASTFORKS_CPU,
     // 2 seconds earlier: a file system can have a coarse clock.
@@ -202,11 +203,15 @@ function spawnHost(
 // The V8 coverage provider reads coverage through node:inspector in each
 // test file's Environment. Like Vitest, treat every provider other than
 // istanbul as one that may need it.
+export function usesInspectorCoverage(options: PoolOptions): boolean {
+  const coverage = options.project.vitest.config.coverage
+  return Boolean(coverage?.enabled && coverage.provider !== 'istanbul')
+}
+
 function needsInspector(options: PoolOptions, context: PoolContext): boolean {
   const forced = process.env.VITEST_POOL_FASTFORKS_INSPECTOR
   if (forced) return forced === '1'
-  const coverage = options.project.vitest.config.coverage
-  return context.inspector || Boolean(coverage?.enabled && coverage.provider !== 'istanbul')
+  return context.inspector || usesInspectorCoverage(options)
 }
 
 // Like Vitest's forks pool: if a child process does not exit on SIGTERM, for
@@ -356,7 +361,13 @@ async function acquireHost(options: PoolOptions, context: PoolContext, { reuse =
   // Vitest runs the projects with different maxWorkers one after another. So
   // the limit is the largest maxWorkers of the projects that ran.
   registry.limit = Math.max(registry.limit, projectWorkers(options.project))
-  const key = JSON.stringify([options.execArgv, options.env, needsInspector(options, context), context.resolveCache])
+  const key = JSON.stringify([
+    options.execArgv,
+    options.env,
+    needsInspector(options, context),
+    usesInspectorCoverage(options),
+    context.resolveCache,
+  ])
   const deadline = performance.now() + FREE_TIMEOUT
   // Vitest 4 can close during the wait below, and then Vitest waits for this
   // file. So start the file also after the close: releaseHost() stops the

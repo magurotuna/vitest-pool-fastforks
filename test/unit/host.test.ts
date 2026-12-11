@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { expect, test } from 'vite-plus/test'
-import { FastForksPoolWorker, Host } from '../../src/pool.ts'
+import { describe, expect, test } from 'vite-plus/test'
+import { FastForksPoolWorker, Host, usesInspectorCoverage } from '../../src/pool.ts'
 
 // A child process can close its channel before it exits: on Windows, the
 // pipe breaks while the child process exits. A request must then reject, and
@@ -34,4 +34,16 @@ test('a request to a child process that closed its channel rejects', async () =>
 test('a message before the worker has a child process does not throw', () => {
   const worker = new FastForksPoolWorker({} as never, {} as never)
   expect(() => worker.send({} as never)).not.toThrow()
+})
+
+describe('usesInspectorCoverage', () => {
+  const poolOptions = (coverage: unknown) => ({ project: { vitest: { config: { coverage } } } }) as never
+
+  test('is true only when coverage is enabled with a provider other than istanbul', () => {
+    expect(usesInspectorCoverage(poolOptions(undefined))).toBe(false)
+    expect(usesInspectorCoverage(poolOptions({ enabled: false, provider: 'v8' }))).toBe(false)
+    expect(usesInspectorCoverage(poolOptions({ enabled: true, provider: 'istanbul' }))).toBe(false)
+    expect(usesInspectorCoverage(poolOptions({ enabled: true, provider: 'v8' }))).toBe(true)
+    expect(usesInspectorCoverage(poolOptions({ enabled: true, provider: 'custom' }))).toBe(true)
+  })
 })
