@@ -78,6 +78,7 @@ if (!shared.exitHook) {
 export class Host {
   readonly events = new EventEmitter()
   files = 0
+  errored = false
   exited = false
   exitReason = ''
   ready!: Promise<void>
@@ -180,7 +181,10 @@ function spawnHost(
     if (m?.__fastforks !== undefined) host.events.emit(`message:${m.__fastforks}`, m.msg)
     else if (m?.__fastforks_ctl) host.events.emit(`${m.__fastforks_ctl}:${m.id}`, m)
   })
-  child.on('error', (error) => host.events.emit('error', error))
+  child.on('error', (error) => {
+    host.errored = true
+    host.events.emit('error', error)
+  })
   child.on('exit', (code, signal) => {
     host.exited = true
     host.exitReason = signal ? `with signal ${signal}` : `with exit code ${code}`
@@ -446,6 +450,7 @@ export class FastForksPoolWorker implements PoolWorker {
   private readonly id = shared.nextId++
   private host: Host | undefined
   private listeners: [string, (...args: any[]) => void][] = []
+  private file: string | undefined
 
   constructor(
     private readonly options: PoolOptions,
@@ -505,9 +510,16 @@ export class FastForksPoolWorker implements PoolWorker {
       })
       freed = await Promise.race([host.request('free', this.id, 'freed'), timeout])
     } catch {
-      // The child process does not answer, or it closed its channel. It exits
-      // on 'disconnect', but an 'exit' listener can block it.
-      killHost(host)
+      if (host.exited && !host.errored) {
+        const target = this.file ? `the environment of test file ${this.file}` : 'an environment'
+        this.options.project.vitest.logger.warn(
+          `[vitest-pool-fastforks] A child process exited ${host.exitReason} when the pool freed ${target}.`,
+        )
+      } else {
+        // The child process does not answer, or it closed its channel. It exits
+        // on 'disconnect', but an 'exit' listener can block it.
+        killHost(host)
+      }
     } finally {
       clearTimeout(timer)
     }
@@ -520,6 +532,15 @@ export class FastForksPoolWorker implements PoolWorker {
   }
 
   send(message: WorkerRequest): void {
+    if (
+      typeof message === 'object' &&
+      message !== null &&
+      '__vitest_worker_request__' in message &&
+      (message.type === 'run' || message.type === 'collect')
+    ) {
+      const first = message.context?.files?.[0] as string | { filepath?: string } | undefined
+      this.file = typeof first === 'object' ? first?.filepath : first
+    }
     // Vitest can cancel the run (for example with --bail) before start() has
     // a child process. The test file has not started yet, so drop the
     // message.
