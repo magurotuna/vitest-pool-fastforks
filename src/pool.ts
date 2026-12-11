@@ -78,6 +78,7 @@ if (!shared.exitHook) {
 export class Host {
   readonly events = new EventEmitter()
   files = 0
+  errored = false
   exited = false
   exitReason = ''
   ready!: Promise<void>
@@ -179,7 +180,10 @@ function spawnHost(
     if (m?.__fastforks !== undefined) host.events.emit(`message:${m.__fastforks}`, m.msg)
     else if (m?.__fastforks_ctl) host.events.emit(`${m.__fastforks_ctl}:${m.id}`, m)
   })
-  child.on('error', (error) => host.events.emit('error', error))
+  child.on('error', (error) => {
+    host.errored = true
+    host.events.emit('error', error)
+  })
   child.on('exit', (code, signal) => {
     host.exited = true
     host.exitReason = signal ? `with signal ${signal}` : `with exit code ${code}`
@@ -406,24 +410,6 @@ function notifyWaiters(registry: Registry): void {
   for (const waiter of registry.waiters.splice(0)) waiter()
 }
 
-function requestFiles(message: unknown): string[] | undefined {
-  if (typeof message !== 'object' || message === null || !('__vitest_worker_request__' in message)) return undefined
-  const request = message as Partial<WorkerRequest>
-  if (request.type !== 'run' && request.type !== 'collect') return undefined
-  const files = (request.context as { files?: unknown } | undefined)?.files
-  if (!Array.isArray(files)) return undefined
-  const paths = files
-    .map((file: unknown) =>
-      typeof file === 'string'
-        ? file
-        : typeof file === 'object' && file !== null && typeof (file as { filepath?: unknown }).filepath === 'string'
-          ? (file as { filepath: string }).filepath
-          : undefined,
-    )
-    .filter((path): path is string => path !== undefined)
-  return paths.length > 0 ? paths : undefined
-}
-
 function releaseHost(host: Host, freed: ControlMessage, memoryLimit: number | undefined): void {
   const { registry } = host
   // Memory that a test file allocated outside the JavaScript heap, or that
@@ -452,9 +438,8 @@ export class FastForksPoolWorker implements PoolWorker {
   readonly cacheFs = true
   private readonly id = shared.nextId++
   private host: Host | undefined
-  private listeners: [string, (...args: any[]) => void, (...args: any[]) => void][] = []
-  private readonly files = new Set<string>()
-  private reportedHost: Host | undefined
+  private listeners: [string, (...args: any[]) => void][] = []
+  private file: string | undefined
 
   constructor(
     private readonly options: PoolOptions,
@@ -473,6 +458,9 @@ export class FastForksPoolWorker implements PoolWorker {
       this.options.project.vitest.logger.warn(
         `[vitest-pool-fastforks] A child process exited ${host.exitReason} after ${host.files} test files, before the next file started. Starting the file in a new child process.`,
       )
+      // The child process can also close its channel and not exit.
+      host.registry.hosts.delete(host)
+      killHost(host)
       await this.attach(await acquireHost(this.options, this.context, { reuse: false }))
     }
   }
@@ -480,6 +468,7 @@ export class FastForksPoolWorker implements PoolWorker {
   private async attach(host: Host): Promise<void> {
     // While a test file runs, the main process waits for the child process.
     setRef(host.child, true)
+    this.host = host
     // A new run (or collect), for example in watch mode or through the Vitest
     // API. Vitest has no event for it, but every test file of a run starts
     // before waitForTestRunEnd() resolves. Two runs that overlap count as one.
@@ -492,96 +481,33 @@ export class FastForksPoolWorker implements PoolWorker {
       }
       void this.options.project.vitest.waitForTestRunEnd().then(end, end)
     }
-    try {
-      await host.request('create', this.id, 'created', registry.run)
-    } catch (error) {
-      // The child process can also close its channel and not exit.
-      registry.hosts.delete(host)
-      killHost(host)
-      notifyWaiters(registry)
-      await exitAfterClose(host)
-      throw error
-    }
-    this.host = host
-  }
-
-  private environmentTarget(): string {
-    if (this.files.size === 0) return 'an environment'
-    const list = [...this.files]
-    if (list.length === 1) return `the environment of test file ${list[0]}`
-    const shown = list.slice(0, 3).join(', ')
-    const more = list.length - 3
-    return `the environment of test files ${more > 0 ? `${shown}, and ${more} more` : shown}`
+    await host.request('create', this.id, 'created', registry.run)
   }
 
   async stop(): Promise<void> {
     const host = this.host
     if (!host) return
     this.host = undefined
-    for (const [key, , listener] of this.listeners) host.events.off(key, listener)
+    for (const [key, callback] of this.listeners) host.events.off(key, callback)
     this.listeners = []
-    if (this.reportedHost === host) {
-      // Vitest already received an 'exit' or 'error' event for this worker. If
-      // an IPC 'error' arrived before 'exit', Vitest 5 forces stop() before
-      // the child process finishes exiting: stop the child process and do not
-      // warn again.
-      if (!host.exited) {
-        host.registry.hosts.delete(host)
-        killHost(host)
-        notifyWaiters(host.registry)
-      }
-      await exitAfterClose(host)
-      return
-    }
-    if (host.exited) {
-      // Vitest removes its 'exit' listener before it stops the worker. If the
-      // child process exited after that, Vitest did not report the exit.
-      this.options.project.vitest.logger.warn(
-        `[vitest-pool-fastforks] A child process exited ${host.exitReason} when the pool freed ${this.environmentTarget()}.`,
-      )
-      return
-    }
+    if (host.exited) return
     let freed: ControlMessage | undefined
-    let timedOut = false
     let timer: NodeJS.Timeout | undefined
     try {
       const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          timedOut = true
-          reject(new Error('The child process did not answer'))
-        }, FREE_TIMEOUT)
+        timer = setTimeout(() => reject(new Error('The child process did not answer')), FREE_TIMEOUT)
       })
       freed = await Promise.race([host.request('free', this.id, 'freed'), timeout])
     } catch {
-      let stoppedByPool = timedOut
-      if (!timedOut && !host.exited) {
-        // On Windows, the IPC channel can close right before the 'exit' event
-        // arrives. A child process that closed its channel itself exits on
-        // 'disconnect', unless an 'exit' listener blocks it.
-        await new Promise<void>((resolve) => {
-          const onExit = (): void => {
-            clearTimeout(killTimer)
-            resolve()
-          }
-          const killTimer = setTimeout(() => {
-            host.events.off('exit', onExit)
-            stoppedByPool = true
-            resolve()
-          }, KILL_TIMEOUT)
-          host.events.once('exit', onExit)
-        })
-      }
-      if (!stoppedByPool && host.exited) {
+      if (host.exited && !host.errored) {
+        const target = this.file ? `the environment of test file ${this.file}` : 'an environment'
         this.options.project.vitest.logger.warn(
-          `[vitest-pool-fastforks] A child process exited ${host.exitReason} when the pool freed ${this.environmentTarget()}.`,
+          `[vitest-pool-fastforks] A child process exited ${host.exitReason} when the pool freed ${target}.`,
         )
       } else {
-        host.registry.hosts.delete(host)
+        // The child process does not answer, or it closed its channel. It exits
+        // on 'disconnect', but an 'exit' listener can block it.
         killHost(host)
-        notifyWaiters(host.registry)
-        this.options.project.vitest.logger.warn(
-          `[vitest-pool-fastforks] A child process did not finish freeing ${this.environmentTarget()}, so the pool stopped it.`,
-        )
       }
     } finally {
       clearTimeout(timer)
@@ -595,8 +521,15 @@ export class FastForksPoolWorker implements PoolWorker {
   }
 
   send(message: WorkerRequest): void {
-    const files = requestFiles(message)
-    if (files) for (const file of files) this.files.add(file)
+    if (
+      typeof message === 'object' &&
+      message !== null &&
+      '__vitest_worker_request__' in message &&
+      (message.type === 'run' || message.type === 'collect')
+    ) {
+      const first = message.context?.files?.[0] as string | { filepath?: string } | undefined
+      this.file = typeof first === 'object' ? first?.filepath : first
+    }
     // Vitest can cancel the run (for example with --bail) before start() has
     // a child process. The test file has not started yet, so drop the
     // message.
@@ -604,25 +537,15 @@ export class FastForksPoolWorker implements PoolWorker {
   }
 
   on(event: string, callback: (...args: any[]) => void): void {
-    const host = this.host!
     const key = event === 'message' ? `message:${this.id}` : event
-    const listener =
-      event === 'exit' || event === 'error'
-        ? (...args: any[]) => {
-            this.reportedHost = host
-            callback(...args)
-          }
-        : callback
-    host.events.on(key, listener)
-    this.listeners.push([key, callback, listener])
+    this.host!.events.on(key, callback)
+    this.listeners.push([key, callback])
   }
 
   off(event: string, callback: (...args: any[]) => void): void {
     const key = event === 'message' ? `message:${this.id}` : event
-    for (const [k, original, listener] of this.listeners) {
-      if (k === key && original === callback) this.host?.events.off(key, listener)
-    }
-    this.listeners = this.listeners.filter(([k, original]) => k !== key || original !== callback)
+    this.host?.events.off(key, callback)
+    this.listeners = this.listeners.filter(([k, c]) => k !== key || c !== callback)
   }
 
   deserialize(data: unknown): unknown {

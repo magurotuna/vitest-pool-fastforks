@@ -272,7 +272,7 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   for (const pool of pools) {
     const exitWarnings = results[pool].stderr
       .split(/\r?\n/)
-      .filter((line) => /\[vitest-pool-fastforks\] A child process (exited|did not finish freeing)/.test(line))
+      .filter((line) => /\[vitest-pool-fastforks\] A child process exited/.test(line))
     const nativeFastForks = pool === 'fastforks' && fallback === 'error'
     const validExitWarnings =
       nativeFastForks && name === 'crash-on-create'
