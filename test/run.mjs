@@ -79,6 +79,7 @@ const FIXTURES = {
   // earlier file filled.
   'module-register': ['module-register', ['--maxWorkers=1']],
   'crash-on-create': ['crash-on-create', ['--maxWorkers=1']],
+  'crash-on-free': ['crash-on-free', ['--maxWorkers=1']],
   // A --require or --import module that throws only in the Environment of a
   // test file. No test file starts, and the output has the error.
   'preload-throws': ['preload-throws', [], { PRELOAD: 'require' }],
@@ -112,6 +113,10 @@ const OUTPUT = {
 // Runs before Vitest starts with each pool.
 let legacyAddonBuilt = false
 const BEFORE = {
+  'crash-on-free': (dir, pool) => {
+    rmSync(join(dir, '.crash-on-free'), { force: true })
+    rmSync(join(dir, `pids-${pool}`), { force: true })
+  },
   'host-limit': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   stdin: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   zombie: (dir, pool) => rmSync(join(dir, `pid-${pool}`), { force: true }),
@@ -248,15 +253,6 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
     const timedOut = (p) =>
       ['stdout', 'stderr'].some((stream) => results[p][stream].includes('Timeout waiting for worker to respond'))
     if (timedOut(pool) && !timedOut(base)) diff.push(`${pool}: a worker did not respond`)
-    // The pool starts a file again in a new child process if an earlier file
-    // crashed the child process. It also starts again without the startup
-    // snapshot if a child process that used the snapshot exited before it was
-    // ready. So the results can be the same after a crash. Only the
-    // crash-on-create fixture makes the pool start again on purpose. The pool
-    // writes its warnings to stderr.
-    if (name !== 'crash-on-create' && /\[vitest-pool-fastforks\] A child process exited/.test(results[pool].stderr)) {
-      diff.push(`${pool}: a child process exited unexpectedly`)
-    }
     const summary = `${results[pool].files ? Object.keys(results[pool].files).length : 0} files, exit ${results[base].code}/${results[pool].code}`
     if (diff.length) {
       failed = true
@@ -265,6 +261,36 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
       console.log(`  stderr of ${pool}: ${results[pool].stderr.split('\n').slice(0, 15).join('\n    ')}`)
     } else {
       console.log(`same ${name} (${base} vs ${pool}, ${summary})`)
+    }
+  }
+  // The pool starts a file again in a new child process if an earlier file
+  // crashed the child process. It also starts again without the startup
+  // snapshot if a child process that used the snapshot exited before it was
+  // ready. So the results can be the same after a crash. Only the
+  // crash-on-create and crash-on-free fixtures make a child process exit on
+  // purpose outside a test file. The pool writes its warnings to stderr.
+  for (const pool of pools) {
+    const exitWarnings = results[pool].stderr
+      .split(/\r?\n/)
+      .filter((line) => /\[vitest-pool-fastforks\] A child process (exited|did not finish freeing)/.test(line))
+    const nativeFastForks = pool === 'fastforks' && fallback === 'error'
+    const validExitWarnings =
+      nativeFastForks && name === 'crash-on-create'
+        ? exitWarnings.length <= 1 &&
+          exitWarnings.every((line) =>
+            /^\[vitest-pool-fastforks\] A child process exited with exit code 139 after \d+ test files, before the next file started\. Starting the file in a new child process\.$/.test(
+              line,
+            ),
+          )
+        : nativeFastForks && name === 'crash-on-free'
+          ? exitWarnings.length === 1 &&
+            /^\[vitest-pool-fastforks\] A child process exited with exit code 134 when the pool freed the environment of test file .*1-crashes-on-free\.test\.ts\.$/.test(
+              exitWarnings[0],
+            )
+          : exitWarnings.length === 0
+    if (!validExitWarnings) {
+      failed = true
+      console.log(`FAIL ${name} (${pool}): unexpected child process exit warnings: ${JSON.stringify(exitWarnings)}`)
     }
   }
   // Each file of these fixtures writes process.pid, and this pool must run the
@@ -285,6 +311,7 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   // after the pool reset process.env.
   // With another fallback, the forks pool can run the files instead.
   const childProcesses = {
+    'crash-on-free': 2,
     'host-limit': 2,
     stdin: 1,
     chdir: 1,
