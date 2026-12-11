@@ -58,7 +58,7 @@ export interface ModuleCache {
   getResolved(key: string): ResolvedModule | undefined
   setResolved(key: string, url: string, format: string | null | undefined): void
   getLoaded(url: string): LoadedModule | undefined
-  setLoaded(url: string, format: string, source: string, file: string): void
+  setLoaded(url: string, format: string, source: unknown, file: string): void
   /** 2 seconds before the main process started. A file that changed later is not kept. */
   since: number
 }
@@ -117,4 +117,9 @@ export interface Addon {
    * Does nothing on other platforms.
    */
   keepSigchldHandler(): void
+  /**
+   * Decodes a UTF-8 buffer or view into an external V8 string backed by C++
+   * memory, or returns a string input as it is.
+   */
+  externalString(source: unknown): string | undefined
 }

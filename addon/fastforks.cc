@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -481,6 +482,103 @@ void Free(const FunctionCallbackInfo<Value>& args) {
   Arm(d);
 }
 
+// Module sources cached by the host. ASCII sources stay outside the V8 heap so
+// that loading the first test file of a child process does not fill the V8
+// young generation with decoded strings (#11), while later test files still
+// share one v8::String instance per module. V8 calls Dispose() (delete this)
+// when the string is collected or when the isolate is disposed.
+class OneByteSource final : public String::ExternalOneByteStringResource {
+ public:
+  explicit OneByteSource(std::string&& data) : data_(std::move(data)) {}
+  const char* data() const override { return data_.data(); }
+  size_t length() const override { return data_.size(); }
+
+ private:
+  std::string data_;
+};
+
+bool IsPureAscii(const uint8_t* bytes, size_t len) {
+  size_t i = 0;
+  for (; i + sizeof(uint64_t) <= len; i += sizeof(uint64_t)) {
+    uint64_t word;
+    std::memcpy(&word, bytes + i, sizeof(uint64_t));
+    if ((word & 0x8080808080808080ULL) != 0) return false;
+  }
+  for (; i < len; i++) {
+    if ((bytes[i] & 0x80) != 0) return false;
+  }
+  return true;
+}
+
+// externalString(source) -> string | undefined: decodes a UTF-8 buffer or view
+// into an external V8 string for ASCII, or a normal V8 string for non-ASCII
+// UTF-8. Returns a string input as it is, and undefined for other values.
+void ExternalString(const FunctionCallbackInfo<Value>& args) {
+  Isolate* isolate = args.GetIsolate();
+  Local<Value> val = args[0];
+  if (val->IsString()) {
+    args.GetReturnValue().Set(val);
+    return;
+  }
+  size_t offset = 0;
+  size_t len = 0;
+  std::shared_ptr<v8::BackingStore> store;
+  if (val->IsArrayBufferView()) {
+    Local<v8::ArrayBufferView> view = val.As<v8::ArrayBufferView>();
+    offset = view->ByteOffset();
+    len = view->ByteLength();
+    if (len == 0) {
+      args.GetReturnValue().Set(String::Empty(isolate));
+      return;
+    }
+    store = view->Buffer()->GetBackingStore();
+  } else if (val->IsArrayBuffer()) {
+    Local<v8::ArrayBuffer> ab = val.As<v8::ArrayBuffer>();
+    len = ab->ByteLength();
+    if (len == 0) {
+      args.GetReturnValue().Set(String::Empty(isolate));
+      return;
+    }
+    store = ab->GetBackingStore();
+  } else if (val->IsSharedArrayBuffer()) {
+    Local<v8::SharedArrayBuffer> sab = val.As<v8::SharedArrayBuffer>();
+    len = sab->ByteLength();
+    if (len == 0) {
+      args.GetReturnValue().Set(String::Empty(isolate));
+      return;
+    }
+    store = sab->GetBackingStore();
+  } else {
+    return;
+  }
+  if (!store || offset + len > store->ByteLength()) return;
+  if (len > static_cast<size_t>(String::kMaxLength)) return;
+  const auto* base = static_cast<const uint8_t*>(store->Data());
+  if (base == nullptr) return;
+  const uint8_t* ptr = base + offset;
+
+  if (IsPureAscii(ptr, len)) {
+    auto* res =
+        new OneByteSource(std::string(reinterpret_cast<const char*>(ptr), len));
+    Local<String> ext;
+    if (String::NewExternalOneByte(isolate, res).ToLocal(&ext)) {
+      args.GetReturnValue().Set(ext);
+    } else {
+      delete res;
+    }
+    return;
+  }
+
+  Local<String> str;
+  if (String::NewFromUtf8(isolate,
+                          reinterpret_cast<const char*>(ptr),
+                          v8::NewStringType::kNormal,
+                          static_cast<int>(len))
+          .ToLocal(&str)) {
+    args.GetReturnValue().Set(str);
+  }
+}
+
 }  // namespace
 
 NODE_MODULE_INIT(/* exports, module, context */) {
@@ -490,4 +588,5 @@ NODE_MODULE_INIT(/* exports, module, context */) {
   NODE_SET_METHOD(exports, "global", Global);
   NODE_SET_METHOD(exports, "free", Free);
   NODE_SET_METHOD(exports, "keepSigchldHandler", KeepSigchldHandler);
+  NODE_SET_METHOD(exports, "externalString", ExternalString);
 }

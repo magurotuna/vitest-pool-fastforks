@@ -59,7 +59,10 @@ const moduleCache: Bridge['moduleCache'] = {
   getResolved: (key) => resolved.get(key),
   setResolved: (key, url, format) => void resolved.set(key, { url, format }),
   getLoaded: (url) => loaded.get(url),
-  setLoaded: (url, format, source, file) => void loaded.set(url, { format, source, file }),
+  setLoaded: (url, format, source, file) => {
+    const external = addon.externalString(source)
+    if (external !== undefined) loaded.set(url, { format, source: external, file })
+  },
   since: options.since,
 }
 // Node.js does not unload an addon when an Environment ends, so the list is

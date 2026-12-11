@@ -5,7 +5,6 @@ import { statSync } from 'node:fs'
 import { Module, registerHooks, syncBuiltinESMExports, type ResolveHookSync } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { TextDecoder } from 'node:util'
 import type { Bridge, RequireMark } from './protocol.ts'
 
 const bridge = Reflect.get(globalThis, '__vitestPoolFastForks') as Bridge
@@ -31,8 +30,6 @@ const arrayFind = uncurryThis(Array.prototype.find)
 const arrayIncludes = uncurryThis(Array.prototype.includes)
 const setHas = uncurryThis(Set.prototype.has)
 const setAdd = uncurryThis(Set.prototype.add)
-const decode = uncurryThis(TextDecoder.prototype.decode)
-const decoder = new TextDecoder()
 const { stringify } = JSON
 const { apply, get: reflectGet } = Reflect
 const { isArray } = Array
@@ -122,9 +119,8 @@ const hooks = registerHooks({
     if ((format === 'module' || format === 'commonjs') && result.source != null) {
       const file = identify(url)
       if (file === undefined) return result
-      // A string, not this realm's Buffer.
-      const source = typeof result.source === 'string' ? result.source : decode(decoder, result.source as Uint8Array)
-      cache.setLoaded(url, format, source, file)
+      // The host decodes the bytes into an external string outside the V8 heap.
+      cache.setLoaded(url, format, result.source, file)
     }
     return result
   },
