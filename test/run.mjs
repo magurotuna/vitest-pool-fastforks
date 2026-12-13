@@ -81,6 +81,7 @@ const FIXTURES = {
   // One child process runs all files, so a later file sees the cache that an
   // earlier file filled.
   'module-register': ['module-register', ['--maxWorkers=1']],
+  'load-cache': ['load-cache', ['--maxWorkers=1']],
   'crash-on-create': ['crash-on-create', ['--maxWorkers=1']],
   'crash-on-free': ['crash-on-free', ['--maxWorkers=1']],
   // A --require or --import module that throws only in the Environment of a
@@ -131,6 +132,7 @@ const BEFORE = {
   isolate: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'isolate-false': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'coverage-subprocess': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'load-cache': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
     if (legacyAddonBuilt) return
@@ -328,6 +330,7 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
     isolate: 1,
     'isolate-false': 1,
     'coverage-subprocess': 1,
+    'load-cache': 1,
   }[name]
   if (childProcesses !== undefined && pools.includes('fastforks') && fallback === 'error') {
     let pids

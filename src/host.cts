@@ -2,6 +2,7 @@
 // addon and runs Vitest's fork entry inside it (entry.cts). Messages from the
 // main process are routed by worker id.
 import { appendFileSync, writeFileSync, writeSync } from 'node:fs'
+import type { ImportAttributes } from 'node:module'
 import { join } from 'node:path'
 import { getHeapStatistics, setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
@@ -57,9 +58,38 @@ const resolved = new Map<string, ResolvedModule>()
 const loaded = new Map<string, LoadedModule>()
 const moduleCache: Bridge['moduleCache'] = {
   getResolved: (key) => resolved.get(key),
-  setResolved: (key, url, format) => void resolved.set(key, { url, format }),
+  setResolved: (key, url, format, importAttributes) => {
+    let copiedAttributes: ImportAttributes | undefined
+    if (importAttributes != null) {
+      if (typeof importAttributes !== 'object') return
+      try {
+        const proto = Reflect.getPrototypeOf(importAttributes)
+        if (proto !== null && Reflect.getPrototypeOf(proto) !== null) return
+        copiedAttributes = Object.create(null) as ImportAttributes
+        for (const name of Reflect.ownKeys(importAttributes)) {
+          if (typeof name !== 'string') return
+          const descriptor = Reflect.getOwnPropertyDescriptor(importAttributes, name)
+          if (
+            !descriptor ||
+            !descriptor.enumerable ||
+            !('value' in descriptor) ||
+            (typeof descriptor.value !== 'string' && descriptor.value !== undefined)
+          ) {
+            return
+          }
+          copiedAttributes[name] = descriptor.value
+        }
+      } catch {
+        return
+      }
+    }
+    resolved.set(key, { url, format, importAttributes: copiedAttributes })
+  },
   getLoaded: (url) => loaded.get(url),
   setLoaded: (url, format, source, file) => {
+    // The CommonJS default load step keeps a leading UTF-8 BOM in the string
+    // that it returns, which breaks #! ES modules on a later import().
+    if (typeof source === 'string' && source.charCodeAt(0) === 0xfeff) return
     const external = addon.externalString(source)
     if (external !== undefined) loaded.set(url, { format, source: external, file })
   },

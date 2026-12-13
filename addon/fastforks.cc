@@ -512,7 +512,8 @@ bool IsPureAscii(const uint8_t* bytes, size_t len) {
 
 // externalString(source) -> string | undefined: decodes a UTF-8 buffer or view
 // into an external V8 string for ASCII, or a normal V8 string for non-ASCII
-// UTF-8. Returns a string input as it is, and undefined for other values.
+// UTF-8, after removing a leading UTF-8 byte order mark (BOM) as TextDecoder
+// does. Returns a string input as it is, and undefined for other values.
 void ExternalString(const FunctionCallbackInfo<Value>& args) {
   Isolate* isolate = args.GetIsolate();
   Local<Value> val = args[0];
@@ -552,10 +553,18 @@ void ExternalString(const FunctionCallbackInfo<Value>& args) {
     return;
   }
   if (!store || offset + len > store->ByteLength()) return;
-  if (len > static_cast<size_t>(String::kMaxLength)) return;
   const auto* base = static_cast<const uint8_t*>(store->Data());
   if (base == nullptr) return;
   const uint8_t* ptr = base + offset;
+  if (len >= 3 && ptr[0] == 0xef && ptr[1] == 0xbb && ptr[2] == 0xbf) {
+    ptr += 3;
+    len -= 3;
+    if (len == 0) {
+      args.GetReturnValue().Set(String::Empty(isolate));
+      return;
+    }
+  }
+  if (len > static_cast<size_t>(String::kMaxLength)) return;
 
   if (IsPureAscii(ptr, len)) {
     auto* res =
