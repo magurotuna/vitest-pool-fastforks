@@ -32,11 +32,15 @@ delete process.env.VITEST_POOL_FASTFORKS_HOST
 const addon: Addon = require(options.addon)
 addon.keepSigchldHandler()
 
-// EnvironmentFlags: kOwnsProcessState, and kNoCreateInspector unless the
-// tests need node:inspector (V8 coverage, or the inspector option). Without
-// kOwnsProcessState, process.chdir() in a test fails a CHECK and aborts this
-// process, because the restored context keeps the main thread's methods.
-const FLAGS = (1 << 1) | (options.inspector ? 0 : 1 << 9)
+// EnvironmentFlags: kOwnsProcessState (1 << 1), kTrackUnmanagedFds (1 << 4),
+// and kNoCreateInspector (1 << 9) unless the tests need node:inspector (V8
+// coverage, or the inspector option). Without kOwnsProcessState,
+// process.chdir() in a test fails a CHECK and aborts this process, because the
+// restored context keeps the main thread's methods. With kTrackUnmanagedFds,
+// FreeEnvironment() closes the numeric file descriptors that the Environment
+// opened with fs.open() or fs.openSync() (such as unclosed file streams) and
+// left open. Inherited stdio and IPC descriptors stay open.
+const FLAGS = (1 << 1) | (1 << 4) | (options.inspector ? 0 : 1 << 9)
 if (options.inspector) {
   // V8 shares compiled functions between the Environments through its
   // compilation cache. When each test file starts and stops precise

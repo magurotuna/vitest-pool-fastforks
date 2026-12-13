@@ -5,22 +5,26 @@
 //   inner uv_run() did not see the completion of that request.
 // - A normal exit after free(). When the addon destroyed its v8::Global
 //   handles after Node.js disposed the isolate, this check crashed.
+// - free() of an Environment that left file descriptors open with fs.open(),
+//   fs.openSync(), fs.createReadStream(), and fs.createWriteStream().
 // - free() of an Environment whose child process still runs, or exited.
 // - On Linux, SIGCHLD stays caught after a child process exits, but only after
 //   keepSigchldHandler().
 //
 // Usage: node test/addon.mjs
-import { spawn, spawnSync } from 'node:child_process'
-import { readFileSync, stat } from 'node:fs'
-import { constants } from 'node:os'
+import { fork, spawn, spawnSync } from 'node:child_process'
+import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, stat, writeFileSync } from 'node:fs'
+import { constants, tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getHeapStatistics } from 'node:v8'
 
 const self = fileURLToPath(import.meta.url)
 const addonPath = fileURLToPath(new URL('../build/Release/fastforks.node', import.meta.url))
-// EnvironmentFlags: kOwnsProcessState and kNoCreateInspector, as in host.cts.
-const FLAGS = (1 << 1) | (1 << 9)
+// EnvironmentFlags: kOwnsProcessState, kTrackUnmanagedFds, and
+// kNoCreateInspector, as in host.cts.
+const FLAGS = (1 << 1) | (1 << 4) | (1 << 9)
 const { SIGCHLD } = constants.signals
 
 // Creates an Environment that runs source, and returns its id and its
@@ -58,6 +62,87 @@ const CHECKS = {
       process.exitCode = 0
     })
     // The child process exits when the event loop has no more work.
+  },
+  'free() closes tracked file descriptors and keeps inherited ones'(addon) {
+    const checkName = 'free() closes tracked file descriptors and keeps inherited ones'
+    if (!process.connected) {
+      let gotMessage = false
+      const child = fork(self, [checkName], {
+        stdio: ['pipe', 'inherit', 'inherit', 'ipc'],
+      })
+      child.on('message', (message) => {
+        if (message === 'ok') gotMessage = true
+      })
+      child.on('close', (code, signal) => {
+        process.exit(code === 0 && signal === null && gotMessage ? 0 : 1)
+      })
+      return
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'fastforks-addon-fds-'))
+    writeFileSync(join(dir, 'read.txt'), 'hello world\n')
+    let hostFd = openSync(join(dir, 'host.txt'), 'w')
+    const cleanup = (code) => {
+      const fd = hostFd
+      hostFd = -1
+      if (fd !== -1) closeSync(fd)
+      try {
+        rmSync(dir, { recursive: true, force: true })
+      } catch (error) {
+        void error
+      }
+      process.exit(code)
+    }
+    const { id } = create(
+      addon,
+      `
+      const fs = require('node:fs')
+      const { once } = require('node:events')
+      const { join } = require('node:path')
+      const dir = ${JSON.stringify(dir)}
+      globalThis.opened = (async () => {
+        const syncFd = fs.openSync(join(dir, 'sync.txt'), 'w')
+        const asyncFd = await new Promise((resolve, reject) =>
+          fs.open(join(dir, 'async.txt'), 'w', (err, fd) => (err ? reject(err) : resolve(fd))),
+        )
+        const readStream = fs.createReadStream(join(dir, 'read.txt'), { highWaterMark: 4 })
+        await once(readStream, 'readable')
+        readStream.read()
+        const writeStream = fs.createWriteStream(join(dir, 'write.txt'))
+        await once(writeStream, 'open')
+        await new Promise((resolve, reject) =>
+          writeStream.write('hello', (err) => (err ? reject(err) : resolve())),
+        )
+        globalThis.streams = [readStream, writeStream]
+        return [syncFd, asyncFd, readStream.fd, writeStream.fd]
+      })()
+      `,
+    )
+    addon
+      .global(id)
+      .opened.then((fds) => {
+        for (const fd of fds) fstatSync(fd)
+        addon.free(id, () => {
+          try {
+            for (const fd of fds) {
+              let code
+              try {
+                fstatSync(fd)
+              } catch (error) {
+                code = error.code
+              }
+              if (code !== 'EBADF') cleanup(1)
+            }
+            for (const fd of [0, 1, 2, hostFd]) fstatSync(fd)
+            closeSync(hostFd)
+            hostFd = -1
+            rmSync(dir, { recursive: true })
+            process.send('ok', (error) => process.exit(error ? 1 : 0))
+          } catch {
+            cleanup(1)
+          }
+        })
+      })
+      .catch(() => cleanup(1))
   },
   'externalString() decodes UTF-8 like TextDecoder across views and buffers'(addon) {
     const decoder = new TextDecoder()
