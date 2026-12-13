@@ -43,6 +43,9 @@ const FIXTURES = {
   // first one left a keep-alive connection open.
   fetch: ['fetch', ['--maxWorkers=1']],
   // One child process runs both files, so the second file starts after the
+  // first one left descriptors and streams open.
+  'unmanaged-fds': ['unmanaged-fds', ['--maxWorkers=1']],
+  // One child process runs both files, so the second file starts after the
   // first one changed TZ, process.env, and the umask. Vitest starts with TZ=UTC.
   timezone: ['timezone', ['--maxWorkers=1'], { TZ: 'UTC' }],
   // TZ from the env option.
@@ -111,6 +114,10 @@ const OUTPUT = {
   'preload-throws': [['stderr', 'PRELOAD-THROWS: a --require module throws']],
   'preload-throws-import': [['stderr', 'PRELOAD-THROWS: an --import module throws']],
   'preload-throws-listener': [['stderr', "An 'uncaughtException' listener handled the error", 'fastforks']],
+  'unmanaged-fds': [
+    ['stdout', 'AFTER-UNMANAGED-FDS-STDOUT'],
+    ['stderr', 'AFTER-UNMANAGED-FDS-STDERR'],
+  ],
 }
 
 // Runs before Vitest starts with each pool.
@@ -125,6 +132,10 @@ const BEFORE = {
   zombie: (dir, pool) => rmSync(join(dir, `pid-${pool}`), { force: true }),
   chdir: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   fetch: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'unmanaged-fds': (dir, pool) => {
+    rmSync(join(dir, `pids-${pool}`), { force: true })
+    rmSync(join(dir, `state-${pool}.json`), { force: true })
+  },
   timezone: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'timezone-env': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'no-module-runner': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
@@ -307,6 +318,8 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   // the pool changed the working directory back.
   // fetch: in more than one child process, no file starts after a file that
   // left a connection open.
+  // unmanaged-fds: in more than one child process, the second file does not
+  // check the descriptors that the first file left open.
   // timezone: in more than one child process, the second file does not check
   // that the pool put TZ, process.env, and the umask back.
   // no-module-runner: in more than one child process, the second file does not
@@ -322,6 +335,7 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
     stdin: 1,
     chdir: 1,
     fetch: 1,
+    'unmanaged-fds': 1,
     timezone: 1,
     'timezone-env': 1,
     'no-module-runner': 1,
