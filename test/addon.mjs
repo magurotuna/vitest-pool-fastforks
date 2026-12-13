@@ -149,6 +149,11 @@ const CHECKS = {
     const cases = [
       Buffer.alloc(0),
       Buffer.from('export const value = 1234567890\n'),
+      Buffer.from('\ufeff'),
+      Buffer.from('\ufeff#!/usr/bin/env node\nexport const value = 1\n'),
+      Buffer.from('\ufeff\ufeffexport const value = 1\n'),
+      Buffer.from('\ufeff日本語 — 🚀\n'),
+      Buffer.from([0xef, 0xbb]),
       Buffer.from('Latin-1: café © £ ÿ \u00a0'),
       Buffer.from('BMP: 日本語 — ✓ ☃ \ufffd'),
       Buffer.from('Astral: 🚀🎉 𝕏 𐍈'),
@@ -169,17 +174,28 @@ const CHECKS = {
     const view = new DataView(padded.buffer, padded.byteOffset + 2, padded.length - 4)
     if (addon.externalString(slice) !== '🚀café') process.exit(1)
     if (addon.externalString(view) !== '🚀café') process.exit(1)
+    const bomPadded = Buffer.from('xx\ufeff#!/usr/bin/env node\nxx')
+    const bomSlice = bomPadded.subarray(2, bomPadded.length - 2)
+    const bomView = new DataView(bomPadded.buffer, bomPadded.byteOffset + 2, bomPadded.length - 4)
+    if (addon.externalString(bomSlice) !== decoder.decode(bomSlice)) process.exit(1)
+    if (addon.externalString(bomView) !== decoder.decode(bomView)) process.exit(1)
     const ab = new Uint8Array([0x61, 0x62, 0x63]).buffer
     const sab = new SharedArrayBuffer(2)
     new Uint8Array(sab).set([0x6f, 0x6b])
     if (addon.externalString(ab) !== 'abc') process.exit(1)
     if (addon.externalString(sab) !== 'ok') process.exit(1)
+    const bomAb = new Uint8Array([0xef, 0xbb, 0xbf, 0x61, 0x62, 0x63]).buffer
+    const bomSab = new SharedArrayBuffer(5)
+    new Uint8Array(bomSab).set([0xef, 0xbb, 0xbf, 0x6f, 0x6b])
+    if (addon.externalString(bomAb) !== 'abc') process.exit(1)
+    if (addon.externalString(bomSab) !== 'ok') process.exit(1)
     const detached = new ArrayBuffer(4)
     const detachedView = new Uint8Array(detached)
     structuredClone(detached, { transfer: [detached] })
     if (addon.externalString(detached) !== '') process.exit(1)
     if (addon.externalString(detachedView) !== '') process.exit(1)
     if (addon.externalString('kept') !== 'kept') process.exit(1)
+    if (addon.externalString('\ufeffkept') !== '\ufeffkept') process.exit(1)
     if (addon.externalString(null) !== undefined) process.exit(1)
     for (let i = 0; i < 1000; i++) {
       const bytes = new Uint8Array(i % 73)
@@ -187,10 +203,15 @@ const CHECKS = {
       if (addon.externalString(bytes) !== decoder.decode(bytes)) process.exit(1)
     }
     const large = Buffer.alloc(4 * 1024 * 1024, 0x61)
+    const largeWithBom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), large])
     const heapBefore = getHeapStatistics().used_heap_size
     const external = addon.externalString(large)
+    const externalFromBom = addon.externalString(largeWithBom)
     const heapDelta = getHeapStatistics().used_heap_size - heapBefore
     if (external.length !== large.length || external[0] !== 'a' || external.at(-1) !== 'a') process.exit(1)
+    if (externalFromBom.length !== large.length || externalFromBom[0] !== 'a' || externalFromBom.at(-1) !== 'a') {
+      process.exit(1)
+    }
     if (heapDelta > 64 * 1024) process.exit(1)
     process.exit(0)
   },
