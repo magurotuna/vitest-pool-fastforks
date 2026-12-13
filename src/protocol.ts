@@ -40,7 +40,8 @@ export interface ControlMessage {
 /** A message of Vitest between the main process and a test file. */
 export interface WorkerMessage {
   __fastforks: number
-  msg: unknown
+  /** The message, serialized with serializeMessage(). */
+  msg: Uint8Array
 }
 
 export interface ResolvedModule {
@@ -78,10 +79,10 @@ export interface RequireMark {
 
 /** What the child process puts on the global object of an Environment. */
 export interface Bridge {
-  /** Sends a message of Vitest to the main process. */
-  post(message: unknown): void
+  /** Sends a serialized message of Vitest to the main process. */
+  post(message: Uint8Array): void
   /** Called when Vitest's fork entry listens for messages. */
-  ready(deliver: (message: unknown) => void): void
+  ready(deliver: (message: Uint8Array) => void): void
   forksUrl: string
   moduleCache: ModuleCache
   addons: LoadedAddons
@@ -104,7 +105,7 @@ export interface Addon {
    */
   load(id: number, source: string): boolean
   /** Calls fn(arg) inside a callback scope of the Environment. */
-  call(id: number, fn: (arg: unknown) => void, arg: unknown): unknown
+  call<T>(id: number, fn: (arg: T) => void, arg: T): unknown
   /** The global object of the Environment. */
   global(id: number): Record<string, unknown>
   /**

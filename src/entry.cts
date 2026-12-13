@@ -5,6 +5,7 @@ import { statSync } from 'node:fs'
 import { Module, registerHooks, syncBuiltinESMExports, type ResolveHookSync } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { deserializeMessage, serializeMessage } from './ipc.ts'
 import type { Bridge, RequireMark } from './protocol.ts'
 
 const bridge = Reflect.get(globalThis, '__vitestPoolFastForks') as Bridge
@@ -34,7 +35,7 @@ const { stringify } = JSON
 const { apply, get: reflectGet } = Reflect
 const { isArray } = Array
 const NativeError = Error
-const clone = structuredClone
+const NativeTypeError = TypeError
 const stat = statSync
 const toPath = fileURLToPath
 /* oxlint-enable typescript/unbound-method */
@@ -152,7 +153,15 @@ const processObject = process
 const emit = process.emit.bind(process) as (event: string, ...args: unknown[]) => boolean
 const nextTick = process.nextTick.bind(process)
 processObject.send = (message: unknown, ...args: unknown[]): boolean => {
-  bridge.post(message)
+  if (
+    typeof message !== 'string' &&
+    typeof message !== 'object' &&
+    typeof message !== 'number' &&
+    typeof message !== 'boolean'
+  ) {
+    throw new NativeTypeError('The "message" argument must be of type string, object, number, or boolean')
+  }
+  bridge.post(serializeMessage(message))
   const callback = arrayFind(args, (arg) => typeof arg === 'function') as ((error: Error | null) => void) | undefined
   if (callback) nextTick(callback, null)
   return true
@@ -222,9 +231,9 @@ async function start(): Promise<void> {
   await flags.importFlagModules()
   resolveFilename = reflectGet(Module, '_resolveFilename')
   await import(bridge.forksUrl)
-  // Messages arrive as host objects; copy them into this realm, as the IPC
-  // channel of a fork does.
-  bridge.ready((message) => emit('message', clone(message)))
+  // Messages arrive as node:v8 serialized bytes; deserialize them in this
+  // realm, so that Buffer values are Buffer instances of this realm.
+  bridge.ready((bytes) => emit('message', deserializeMessage(bytes)))
 }
 
 void start()

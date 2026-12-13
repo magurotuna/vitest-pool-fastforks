@@ -62,6 +62,7 @@ const FIXTURES = {
   ],
   handles: ['handles', []],
   process: ['process', []],
+  'ipc-buffer': ['ipc-buffer', ['--maxWorkers=1']],
   'hook-globals': ['hook-globals', []],
   callbacks: ['callbacks', []],
   'freed-registry': ['freed-registry', ['--maxWorkers=1']],
@@ -130,6 +131,7 @@ const BEFORE = {
   'no-module-runner': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   isolate: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'isolate-false': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'ipc-buffer': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'coverage-subprocess': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
@@ -327,6 +329,7 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
     'no-module-runner': 1,
     isolate: 1,
     'isolate-false': 1,
+    'ipc-buffer': 1,
     'coverage-subprocess': 1,
   }[name]
   if (childProcesses !== undefined && pools.includes('fastforks') && fallback === 'error') {
