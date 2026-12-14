@@ -6,7 +6,7 @@
 // Without fixtures, runs all of them. The fixtures run with
 // `fallback: 'error'`, so a run that cannot use this pool fails.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -148,7 +148,13 @@ const BEFORE = {
   'isolate-false': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'ipc-buffer': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'coverage-subprocess': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
-  'load-cache': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'load-cache': async (dir, pool) => {
+    rmSync(join(dir, `pids-${pool}`), { force: true })
+    const pkgs = ['bom-shebang', 'dual-format', 'typeless'].map((name) => join(dir, 'node_modules', name))
+    const newest = Math.max(...pkgs.flatMap((pkg) => readdirSync(pkg).map((name) => statSync(join(pkg, name)).ctimeMs)))
+    const wait = newest + 2100 - Date.now()
+    if (wait > 0) await delay(wait)
+  },
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
     if (legacyAddonBuilt) return
@@ -160,17 +166,25 @@ const BEFORE = {
   // file that did not change in the 2 seconds before, so wait longer.
   changing: async (dir) => {
     const generated = join(dir, 'generated')
-    for (const name of ['node_modules/existing', 'node_modules/moved', 'moved-old', 'staged']) {
+    for (const name of [
+      'node_modules/existing',
+      'node_modules/existing-typeless',
+      'node_modules/moved',
+      'moved-old',
+      'staged',
+    ]) {
       rmSync(join(generated, name), { recursive: true, force: true })
     }
     for (const [file, value] of [
       ['node_modules/existing/index.cjs', 'old'],
+      ['node_modules/existing-typeless/index.js', 'old'],
       ['node_modules/moved/index.cjs', 'old'],
       ['staged/index.cjs', 'new'],
     ]) {
       mkdirSync(dirname(join(generated, file)), { recursive: true })
       writeFileSync(join(generated, file), `module.exports = "${value}"\n`)
     }
+    writeFileSync(join(generated, 'node_modules/existing-typeless/package.json'), '{"name":"existing-typeless"}\n')
     await delay(2100)
   },
 }

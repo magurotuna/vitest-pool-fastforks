@@ -54,7 +54,7 @@ export interface ResolvedModule {
 }
 
 export interface LoadedModule {
-  format: string
+  format: 'module' | 'commonjs' | undefined
   source: string
   /** The inode and the change time of the file that was read. */
   file: string
@@ -70,7 +70,7 @@ export interface ModuleCache {
     importAttributes: ImportAttributes | undefined,
   ): void
   getLoaded(url: string): LoadedModule | undefined
-  setLoaded(url: string, format: string, source: unknown, file: string): void
+  setLoaded(url: string, format: 'module' | 'commonjs' | undefined, source: unknown, file: string): void
   /** 2 seconds before the main process started. A file that changed later is not kept. */
   since: number
 }
