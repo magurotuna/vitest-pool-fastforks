@@ -99,6 +99,66 @@ describe('importFlags', () => {
   test('ignores --import without a value and other flags', () => {
     expect(importFlags('', ['--require', 'r.cjs', '--import'])).toEqual([])
   })
+
+  test('skips space-separated values of flags that take an argument', () => {
+    expect(importFlags('', ['--title', '--import', '-C', '--import=./x.mjs'])).toEqual([])
+    expect(
+      importFlags('--title "--import" --disable-proto --import=bad1.mjs --conditions --import --import good1.mjs', [
+        '-r',
+        '--import',
+        '--require',
+        '--import=bad2.mjs',
+        '--cpu-prof-dir',
+        '--import',
+        '--cpu-prof-name',
+        '--import=bad3.mjs',
+        '--cpu-prof-interval',
+        '--import',
+        '--heap-prof-dir',
+        '--import',
+        '--heap-prof-name',
+        '--import=bad4.mjs',
+        '--heap-prof-interval',
+        '--import',
+        '--diagnostic-dir',
+        '--import',
+        '--loader',
+        '--import=bad5.mjs',
+        '--experimental-loader',
+        '--import',
+        '-e',
+        '--import',
+        '--eval',
+        '--import=bad6.mjs',
+        '--import',
+        'good2.mjs',
+      ]),
+    ).toEqual(['good1.mjs', 'good2.mjs'])
+  })
+
+  test('does not skip the next flag after an = value or a flag without a value', () => {
+    expect(
+      importFlags('--title=--import --expose-gc --experimental-specifier-resolution --import a.mjs', [
+        '--disable-proto=delete',
+        '--es-module-specifier-resolution',
+        '--inspect',
+        '-p',
+        '--import',
+        'b.mjs',
+        '--print',
+        '--import=c.mjs',
+      ]),
+    ).toEqual(['a.mjs', 'b.mjs', 'c.mjs'])
+  })
+
+  test('does not let a trailing flag in NODE_OPTIONS consume the first execArgv item', () => {
+    expect(importFlags('--require', ['--import', 'a.mjs'])).toEqual(['a.mjs'])
+    expect(importFlags('--import', ['a.mjs'])).toEqual([])
+  })
+
+  test('stops at --', () => {
+    expect(importFlags('', ['--import', 'a.mjs', '--', '--import', 'b.mjs'])).toEqual(['a.mjs'])
+  })
 })
 
 describe('needsForks', () => {
