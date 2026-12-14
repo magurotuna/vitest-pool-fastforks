@@ -70,7 +70,7 @@ export interface ModuleCache {
     importAttributes: ImportAttributes | undefined,
   ): void
   getLoaded(url: string): LoadedModule | undefined
-  setLoaded(url: string, format: 'module' | 'commonjs' | undefined, source: unknown, file: string): void
+  setLoaded(url: string, format: 'module' | 'commonjs' | undefined, source: unknown, file: string): string | undefined
   /** 2 seconds before the main process started. A file that changed later is not kept. */
   since: number
 }
@@ -130,9 +130,9 @@ export interface Addon {
    */
   keepSigchldHandler(): void
   /**
-   * Decodes a UTF-8 buffer or view into an external V8 string backed by C++
-   * memory, after removing a leading UTF-8 byte order mark (BOM), or returns a
-   * string input as it is.
+   * Decodes a UTF-8 buffer or view (after removing a leading UTF-8 byte order
+   * mark (BOM)), or copies a string, into an external V8 string backed by C++
+   * memory.
    */
   externalString(source: unknown): string | undefined
 }
