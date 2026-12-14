@@ -1,10 +1,11 @@
 // Runs inside each test file's Environment, loaded by the Environment's own
 // CommonJS loader (host.cts). Runs Vitest's fork entry and connects it to the
 // bridge that the host put on the global object.
-import { statSync } from 'node:fs'
+import { statSync, writeSync } from 'node:fs'
 import { Module, registerHooks, syncBuiltinESMExports, type ImportAttributes, type ResolveHookSync } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { inspect } from 'node:util'
 import { deserializeMessage, serializeMessage } from './ipc.ts'
 import type { Bridge, RequireMark } from './protocol.ts'
 
@@ -31,6 +32,7 @@ const arrayFind = uncurryThis(Array.prototype.find)
 const arrayIncludes = uncurryThis(Array.prototype.includes)
 const setHas = uncurryThis(Set.prototype.has)
 const setAdd = uncurryThis(Set.prototype.add)
+const promiseThen = uncurryThis(Promise.prototype.then)
 const { stringify } = JSON
 const { apply, get: reflectGet, ownKeys } = Reflect
 const { assign: objectAssign, create: objectCreate } = Object
@@ -38,7 +40,9 @@ const { isArray } = Array
 const NativeError = Error
 const NativeTypeError = TypeError
 const stat = statSync
+const write = writeSync
 const toPath = fileURLToPath
+const format = inspect
 /* oxlint-enable typescript/unbound-method */
 
 // Every Environment starts with empty module caches, so Node.js would resolve
@@ -170,6 +174,8 @@ if (typeof nodeRegister === 'function') {
 // object and its methods: tests can replace globalThis.process.
 const processObject = process
 const emit = process.emit.bind(process) as (event: string, ...args: unknown[]) => boolean
+const exit = process.exit.bind(process)
+const reallyExit = (process as NodeJS.Process & { reallyExit(code?: number): never }).reallyExit.bind(process)
 const nextTick = process.nextTick.bind(process)
 processObject.send = (message: unknown, ...args: unknown[]): boolean => {
   if (
@@ -255,4 +261,24 @@ async function start(): Promise<void> {
   bridge.ready((bytes) => emit('message', deserializeMessage(bytes)))
 }
 
-void start()
+// If an --import module throws or rejects and an 'unhandledRejection' listener
+// (or --unhandled-rejections=warn) handles the rejection, Node.js does not
+// exit, and the bridge.ready() method never runs. Write the error with the
+// writeSync() function and exit with code 1, like a fork when an --import
+// module fails.
+void promiseThen(start(), undefined, (error: unknown) => {
+  let text: string
+  try {
+    text = `${format(error)}\n`
+  } catch {
+    text = 'vitest-pool-fastforks: An error occurred when the environment of a test file started.\n'
+  }
+  try {
+    write(2, text)
+  } catch {}
+  try {
+    exit(1)
+  } finally {
+    reallyExit(1)
+  }
+})

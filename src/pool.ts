@@ -13,6 +13,7 @@ import { deserializeMessage, serializeMessage } from './ipc.ts'
 import type { ControlMessage, ControlType, HostOptions, WorkerMessage } from './protocol.ts'
 import { availableMemory, overMemoryLimit } from './memory-limit.ts'
 import { canUseSnapshotBlob, discardSnapshotBlob, getSnapshotBlob } from './snapshot.ts'
+import { isAtLeast } from './support.ts'
 
 export interface PoolContext {
   /** The path of the native addon. */
@@ -21,6 +22,9 @@ export interface PoolContext {
   memoryLimit: number | undefined
   inspector: boolean
   resolveCache: boolean
+  hostScript?: string
+  startTimeout?: number
+  stopTimeout?: number
 }
 
 interface Registry {
@@ -154,7 +158,7 @@ function spawnHost(
     // 2 seconds earlier: a file system can have a coarse clock.
     since: performance.timeOrigin - 2000,
   }
-  const child = fork(hostScript, [], {
+  const child = fork(context.hostScript ?? hostScript, [], {
     execArgv: [...injected, ...options.execArgv],
     env: { ...options.env, VITEST_POOL_FASTFORKS_HOST: JSON.stringify(hostOptions) },
     // As in forks, stdin is a pipe that the main process never writes to or
@@ -177,14 +181,20 @@ function spawnHost(
   // startHost() prints a warning instead of the crash report.
   const startupOutput: Buffer[] = []
   const keep = (chunk: Buffer): void => void startupOutput.push(chunk)
+  let startupPrinted = false
   child.stderr!.on('data', keep)
   host.ready = host.waitFor('ready').then(() => {
+    if (startupPrinted) return
     child.stderr!.off('data', keep)
-    for (const chunk of startupOutput) errorStream.write(chunk)
+    for (const chunk of startupOutput.splice(0)) errorStream.write(chunk)
     pipe(child.stderr!, errorStream)
   })
   host.printStartupOutput = () => {
-    for (const chunk of startupOutput) errorStream.write(chunk)
+    if (startupPrinted) return
+    startupPrinted = true
+    child.stderr!.off('data', keep)
+    for (const chunk of startupOutput.splice(0)) errorStream.write(chunk)
+    child.stderr!.on('data', (chunk: Buffer) => void errorStream.write(chunk))
   }
   child.on('message', (m: Partial<ControlMessage & WorkerMessage> | null) => {
     if (m?.__fastforks !== undefined) host.events.emit(`message:${m.__fastforks}`, m.msg)
@@ -232,6 +242,28 @@ export function needsInspector(options: PoolOptions, context: PoolContext): bool
 const KILL_TIMEOUT = 500
 // If a child process does not free an Environment in this time, stop it.
 const FREE_TIMEOUT = 10_000
+// Like Vitest's START_TIMEOUT: if a child process does not become ready or
+// create an Environment in this time, stop it and release its worker slot.
+const START_TIMEOUT = 60_000
+// Vitest's PoolRunner.stop() waits 60 seconds (STOP_TIMEOUT) for the 'stopped'
+// reply before it calls worker.stop(). If an environment's teardown() hangs,
+// PoolRunner.stop() rejects without calling worker.stop(). Stop the child
+// process and release its worker slot after Vitest's timeout and FREE_TIMEOUT.
+const STOP_TIMEOUT = START_TIMEOUT + FREE_TIMEOUT
+
+class StartupTimeoutError extends Error {}
+
+async function withStartupTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new StartupTimeoutError(message)), ms)
+    })
+    return await Promise.race([promise, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 function killHost(host: Host): void {
   if (host.exited || host.child.killed) return
@@ -254,24 +286,32 @@ function setRef(child: ChildProcess, ref: boolean): void {
 }
 
 async function startHost(options: PoolOptions, context: PoolContext, key: string, registry: Registry): Promise<Host> {
+  const startTimeout = context.startTimeout ?? START_TIMEOUT
   // Count this child process while it waits for the blob, so that another
   // acquireHost() does not start one more over the limit.
   let blob: string | undefined
+  let readyToSpawn = false
   registry.starting++
   try {
     blob =
       context.snapshot && canUseSnapshotBlob(options.execArgv, options.env.NODE_OPTIONS)
-        ? await getSnapshotBlob()
+        ? await getSnapshotBlob(startTimeout)
         : undefined
+    readyToSpawn = true
   } finally {
     registry.starting--
+    if (!readyToSpawn) notifyWaiters(registry)
   }
   const host = spawnHost(options, context, key, registry, blob)
   try {
-    await host.ready
+    await withStartupTimeout(host.ready, startTimeout, 'The child process did not start in time')
     return host
   } catch (error) {
-    if (!blob) {
+    registry.hosts.delete(host)
+    killHost(host)
+    notifyWaiters(registry)
+    await exitAfterClose(host)
+    if (!blob || error instanceof StartupTimeoutError || registry.closed) {
       host.printStartupOutput()
       throw error
     }
@@ -287,9 +327,13 @@ async function startHost(options: PoolOptions, context: PoolContext, key: string
   }
   const retry = spawnHost(options, context, key, registry, undefined)
   try {
-    await retry.ready
+    await withStartupTimeout(retry.ready, startTimeout, 'The child process did not start in time')
     return retry
   } catch (error) {
+    registry.hosts.delete(retry)
+    killHost(retry)
+    notifyWaiters(registry)
+    await exitAfterClose(retry)
     retry.printStartupOutput()
     throw error
   }
@@ -319,8 +363,9 @@ function getRegistry(options: PoolOptions): Registry {
       run: 0,
     }
     registries.set(vitest, created)
+    const vitest5 = isAtLeast(vitest.version, [5, 0, 0])
     // A program can close Vitest and start it again in the same process.
-    vitest.onClose(() => closeRegistry(created))
+    vitest.onClose(() => closeRegistry(created, vitest5))
     registry = created
   }
   // A registry from an older copy of this package has no starting count.
@@ -340,15 +385,19 @@ function projectWorkers(project: PoolOptions['project']): number {
   return watch ? Math.max(Math.floor(cpus / 2), 1) : Math.max(cpus - 1, 1)
 }
 
-// Vitest 5 calls this after it stopped every worker. Vitest 4 calls it while
-// it closes the pool, so a child process can still run a test file. Do not
-// stop that child process: releaseHost() stops it after the file.
-async function closeRegistry(registry: Registry): Promise<void> {
+// Vitest 5 calls this after it stopped every worker; a child process can still
+// be busy only if PoolRunner.stop() failed before worker.stop(), so stop every
+// child process now. Vitest 4 calls this concurrently with closing the pool,
+// so a child process can still run a test file: releaseHost() stops it after
+// the file, and stopTimer in FastForksPoolWorker.send() stops it if teardown
+// times out.
+async function closeRegistry(registry: Registry, vitest5: boolean): Promise<void> {
   registry.closed = true
   // allHosts also has the child processes that were stopped but did not exit
   // yet.
   const hosts = [...allHosts].filter((host) => host.registry === registry)
-  const idle = registry.idle.splice(0)
+  const idle = new Set(registry.idle.splice(0))
+  for (const host of vitest5 ? hosts : idle) registry.hosts.delete(host)
   notifyWaiters(registry)
   await Promise.all(
     hosts.map(
@@ -359,7 +408,7 @@ async function closeRegistry(registry: Registry): Promise<void> {
           // An idle child process does not keep the main process alive.
           // Wait for its exit.
           setRef(host.child, true)
-          if (idle.includes(host)) killHost(host)
+          if (vitest5 || idle.has(host)) killHost(host)
         }),
     ),
   )
@@ -375,7 +424,7 @@ async function acquireHost(options: PoolOptions, context: PoolContext, { reuse =
   // the limit is the largest maxWorkers of the projects that ran.
   registry.limit = Math.max(registry.limit, projectWorkers(options.project))
   const key = JSON.stringify([
-    hostScript,
+    context.hostScript ?? hostScript,
     options.execArgv,
     options.env,
     needsInspector(options, context),
@@ -461,6 +510,8 @@ export class FastForksPoolWorker implements PoolWorker {
   private host: Host | undefined
   private listeners: [string, (...args: any[]) => void][] = []
   private file: string | undefined
+  private stopTimer: NodeJS.Timeout | undefined
+  private clearStopTimer: (() => void) | undefined
 
   constructor(
     private readonly options: PoolOptions,
@@ -472,16 +523,14 @@ export class FastForksPoolWorker implements PoolWorker {
     try {
       await this.attach(host)
     } catch (error) {
-      if (host.files === 0) throw error
+      if (host.files === 0 || error instanceof StartupTimeoutError) throw error
       // A child process that crashes before the test file starts was broken
       // by an earlier file. Start the file in a new child process, so that it
       // runs as in a fork, and is not missing from the results.
+      const reason = host.exitReason ? ` ${host.exitReason}` : ''
       this.options.project.vitest.logger.warn(
-        `[vitest-pool-fastforks] A child process exited ${host.exitReason} after ${host.files} test files, before the next file started. Starting the file in a new child process.`,
+        `[vitest-pool-fastforks] A child process exited${reason} after ${host.files} test files, before the next file started. Starting the file in a new child process.`,
       )
-      // The child process can also close its channel and not exit.
-      host.registry.hosts.delete(host)
-      killHost(host)
       await this.attach(await acquireHost(this.options, this.context, { reuse: false }))
     }
   }
@@ -489,7 +538,6 @@ export class FastForksPoolWorker implements PoolWorker {
   private async attach(host: Host): Promise<void> {
     // While a test file runs, the main process waits for the child process.
     setRef(host.child, true)
-    this.host = host
     // A new run (or collect), for example in watch mode or through the Vitest
     // API. Vitest has no event for it, but every test file of a run starts
     // before waitForTestRunEnd() resolves. Two runs that overlap count as one.
@@ -502,10 +550,24 @@ export class FastForksPoolWorker implements PoolWorker {
       }
       void this.options.project.vitest.waitForTestRunEnd().then(end, end)
     }
-    await host.request('create', this.id, 'created', registry.run)
+    try {
+      await withStartupTimeout(
+        host.request('create', this.id, 'created', registry.run),
+        this.context.startTimeout ?? START_TIMEOUT,
+        'The child process did not create the environment in time',
+      )
+    } catch (error) {
+      registry.hosts.delete(host)
+      killHost(host)
+      notifyWaiters(registry)
+      await exitAfterClose(host)
+      throw error
+    }
+    this.host = host
   }
 
   async stop(): Promise<void> {
+    this.clearStopTimer?.()
     const host = this.host
     if (!host) return
     this.host = undefined
@@ -528,7 +590,9 @@ export class FastForksPoolWorker implements PoolWorker {
       } else {
         // The child process does not answer, or it closed its channel. It exits
         // on 'disconnect', but an 'exit' listener can block it.
+        host.registry.hosts.delete(host)
         killHost(host)
+        notifyWaiters(host.registry)
       }
     } finally {
       clearTimeout(timer)
@@ -542,14 +606,32 @@ export class FastForksPoolWorker implements PoolWorker {
   }
 
   send(message: WorkerRequest): void {
-    if (
-      typeof message === 'object' &&
-      message !== null &&
-      '__vitest_worker_request__' in message &&
-      (message.type === 'run' || message.type === 'collect')
-    ) {
-      const first = message.context?.files?.[0] as string | { filepath?: string } | undefined
-      this.file = typeof first === 'object' ? first?.filepath : first
+    if (typeof message === 'object' && message !== null && '__vitest_worker_request__' in message) {
+      if (message.type === 'run' || message.type === 'collect') {
+        const first = message.context?.files?.[0] as string | { filepath?: string } | undefined
+        this.file = typeof first === 'object' ? first?.filepath : first
+      } else if (message.type === 'stop' && this.host && !this.stopTimer) {
+        const host = this.host
+        const clear = (): void => {
+          clearTimeout(this.stopTimer)
+          this.stopTimer = undefined
+          this.clearStopTimer = undefined
+          host.events.off('exit', clear)
+        }
+        this.clearStopTimer = clear
+        host.events.once('exit', clear)
+        this.stopTimer = setTimeout(() => {
+          clear()
+          if (this.host !== host) return
+          this.host = undefined
+          for (const [key, callback] of this.listeners) host.events.off(key, callback)
+          this.listeners = []
+          host.registry.hosts.delete(host)
+          killHost(host)
+          notifyWaiters(host.registry)
+        }, this.context.stopTimeout ?? STOP_TIMEOUT)
+        this.stopTimer.unref()
+      }
     }
     // Vitest can cancel the run (for example with --bail) before start() has
     // a child process. The test file has not started yet, so drop the

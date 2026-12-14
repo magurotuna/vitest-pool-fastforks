@@ -78,11 +78,14 @@ export function canUseSnapshotBlob(execArgv: string[], nodeOptions = ''): boolea
   return true
 }
 
+// Like Vitest's START_TIMEOUT: do not wait forever if --build-snapshot hangs.
+const BUILD_TIMEOUT = 60_000
+
 let pending: Promise<string | undefined> | undefined
 
 /** Resolves to the blob path, or undefined if the blob cannot be built. */
-export function getSnapshotBlob(): Promise<string | undefined> {
-  pending ??= build().catch(() => undefined)
+export function getSnapshotBlob(timeout = BUILD_TIMEOUT, entryPath = entry): Promise<string | undefined> {
+  pending ??= build(timeout, entryPath).catch(() => undefined)
   return pending
 }
 
@@ -94,13 +97,13 @@ export function discardSnapshotBlob(path: string): void {
   } catch {}
 }
 
-function cacheKey(): string {
+function cacheKey(entryPath: string): string {
   const execPath = realpathSync(process.execPath)
   const stat = statSync(execPath)
   const hash = createHash('sha256')
   for (const part of [
     JSON.parse(readFileSync(packageJson, 'utf8')).version,
-    readFileSync(entry, 'utf8'),
+    readFileSync(entryPath, 'utf8'),
     process.version,
     process.arch,
     process.platform,
@@ -150,7 +153,7 @@ export function prepareCacheDir(dir: string, uid = process.geteuid?.()): boolean
   return stat.uid === uid && (stat.mode & 0o777) === 0o700
 }
 
-async function build(): Promise<string | undefined> {
+async function build(timeout: number, entryPath: string): Promise<string | undefined> {
   const dir = cacheDir()
   const variable = process.platform === 'win32' ? 'TEMP' : 'TMPDIR'
   let usable: boolean
@@ -168,7 +171,7 @@ async function build(): Promise<string | undefined> {
     )
     return undefined
   }
-  const blob = join(dir, `${process.version}-${cacheKey()}.blob`)
+  const blob = join(dir, `${process.version}-${cacheKey(entryPath)}.blob`)
   if (existsSync(blob)) return blob
   // Write to a temporary file and rename it, so that parallel runs never read
   // a half-written blob. The name is random, because Vite can load this module
@@ -178,8 +181,8 @@ async function build(): Promise<string | undefined> {
     await new Promise<void>((resolve, reject) => {
       execFile(
         process.execPath,
-        ['--snapshot-blob', temporary, '--build-snapshot', entry],
-        { env: { ...process.env, NODE_OPTIONS: '' } },
+        ['--snapshot-blob', temporary, '--build-snapshot', entryPath],
+        { env: { ...process.env, NODE_OPTIONS: '' }, timeout, killSignal: 'SIGKILL' },
         (error) => (error ? reject(error) : resolve()),
       )
     })

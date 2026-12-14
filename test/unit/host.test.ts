@@ -1,9 +1,14 @@
 import { spawn } from 'node:child_process'
 import { generateKeySync } from 'node:crypto'
 import { once } from 'node:events'
-import { describe, expect, test } from 'vite-plus/test'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
+import { setTimeout as delay } from 'node:timers/promises'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test'
 import { serializeMessage } from '../../src/ipc.ts'
-import { FastForksPoolWorker, Host, usesInspectorCoverage } from '../../src/pool.ts'
+import { FastForksPoolWorker, Host, type PoolContext, usesInspectorCoverage } from '../../src/pool.ts'
 
 // A child process can close its channel before it exits: on Windows, the
 // pipe breaks while the child process exits. A request must then reject, and
@@ -71,5 +76,202 @@ describe('usesInspectorCoverage', () => {
     expect(usesInspectorCoverage(poolOptions({ enabled: true, provider: 'istanbul' }))).toBe(false)
     expect(usesInspectorCoverage(poolOptions({ enabled: true, provider: 'v8' }))).toBe(true)
     expect(usesInspectorCoverage(poolOptions({ enabled: true, provider: 'custom' }))).toBe(true)
+  })
+})
+
+describe('startup and teardown timeouts', () => {
+  let root: string
+  let hostScript: string
+  let pidsFile: string
+  const shared = () =>
+    (globalThis as Record<symbol, { allHosts: Set<Host>; registries: WeakMap<object, { hosts: Set<Host> }> }>)[
+      Symbol.for('vitest-pool-fastforks')
+    ]!
+  const isAlive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const waitForExit = async (pid: number): Promise<void> => {
+    for (let i = 0; i < 200 && isAlive(pid); i++) await delay(10)
+    expect(isAlive(pid)).toBe(false)
+  }
+  const spawnedPids = (): number[] =>
+    readFileSync(pidsFile, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(Number)
+      .filter((pid) => Number.isInteger(pid) && pid > 0)
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'fastforks-host-test-'))
+    pidsFile = join(root, 'pids')
+    writeFileSync(pidsFile, '')
+    hostScript = join(root, 'fake-host.cjs')
+    writeFileSync(
+      hostScript,
+      [
+        'const fs = require("node:fs")',
+        'process.on("SIGTERM", () => {})',
+        `fs.appendFileSync(${JSON.stringify(pidsFile)}, process.pid + "\\n")`,
+        'const mode = process.env.FAKE_HOST_MODE',
+        'if (mode === "hang-ready") {',
+        '  process.stderr.write("STARTUP-STDERR\\n")',
+        '  setInterval(() => {}, 10_000)',
+        '} else if (mode === "hang-create") {',
+        '  process.send({ __fastforks_ctl: "ready" })',
+        '  setInterval(() => {}, 10_000)',
+        '} else {',
+        '  process.send({ __fastforks_ctl: "ready" })',
+        '  process.on("message", (m) => {',
+        '    if (m.__fastforks_ctl === "create") {',
+        '      process.send({ __fastforks_ctl: "created", id: m.id })',
+        '    } else if (m.__fastforks_ctl === "free") {',
+        '      process.send({ __fastforks_ctl: "freed", id: m.id, rss: 1, heap: { used: 1, limit: 100 } })',
+        '    }',
+        '  })',
+        '}',
+      ].join('\n'),
+    )
+  })
+
+  afterEach(() => {
+    for (const host of shared()?.allHosts ?? []) host.child.kill('SIGKILL')
+    for (const pid of spawnedPids()) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {}
+    }
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  function createMockVitest(version = '5.1.0') {
+    const closeHandlers: (() => Promise<void>)[] = []
+    const outputStream = new PassThrough()
+    const errorStream = new PassThrough()
+    let stderr = ''
+    errorStream.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8')
+    })
+    const warn = vi.fn()
+    const vitest = {
+      version,
+      config: { maxWorkers: 1, watch: false },
+      logger: { outputStream, errorStream, warn },
+      onClose: (fn: () => Promise<void>) => void closeHandlers.push(fn),
+      waitForTestRunEnd: () => Promise.resolve(),
+    }
+    const poolOptions = (mode: string) =>
+      ({
+        distPath: root,
+        execArgv: [],
+        env: { FAKE_HOST_MODE: mode },
+        project: { config: { maxWorkers: 1 }, vitest },
+      }) as never
+    const context = (overrides: Partial<PoolContext> = {}): PoolContext => ({
+      addon: join(root, 'unused.node'),
+      snapshot: false,
+      memoryLimit: undefined,
+      inspector: false,
+      resolveCache: true,
+      hostScript,
+      ...overrides,
+    })
+    const hostsOfVitest = (): Host[] =>
+      [...shared().allHosts].filter((host) => host.registry === shared().registries.get(vitest))
+    const close = async (): Promise<void> => {
+      await Promise.all(closeHandlers.map((fn) => fn()))
+    }
+    return { vitest, poolOptions, context, warn, getStderr: () => stderr, hostsOfVitest, close }
+  }
+
+  test('times out when a child process never becomes ready, kills it before close, and releases the slot', async () => {
+    const { vitest, poolOptions, context, getStderr, hostsOfVitest, close } = createMockVitest()
+    const worker1 = new FastForksPoolWorker(poolOptions('hang-ready'), context({ startTimeout: 1_500 }))
+    await expect(worker1.start()).rejects.toThrow('The child process did not start in time')
+    expect(shared().registries.get(vitest)?.hosts.size).toBe(0)
+    const [hungPid] = spawnedPids()
+    expect(hungPid).toBeDefined()
+    await waitForExit(hungPid!)
+    expect(getStderr()).toContain('STARTUP-STDERR')
+
+    const worker2 = new FastForksPoolWorker(poolOptions('ok'), context())
+    await worker2.start()
+    await worker2.stop()
+    await close()
+    expect(hostsOfVitest()).toHaveLength(0)
+  })
+
+  test('times out when create hangs, kills the host before close, and releases the slot without warning', async () => {
+    const { vitest, poolOptions, context, warn, hostsOfVitest, close } = createMockVitest()
+    const worker1 = new FastForksPoolWorker(poolOptions('hang-create'), context({ startTimeout: 1_500 }))
+    await expect(worker1.start()).rejects.toThrow('The child process did not create the environment in time')
+    expect(shared().registries.get(vitest)?.hosts.size).toBe(0)
+    await worker1.stop()
+    expect(warn).not.toHaveBeenCalled()
+    const [hungPid] = spawnedPids()
+    expect(hungPid).toBeDefined()
+    await waitForExit(hungPid!)
+
+    const worker2 = new FastForksPoolWorker(poolOptions('ok'), context())
+    await worker2.start()
+    await worker2.stop()
+    await close()
+    expect(hostsOfVitest()).toHaveLength(0)
+  })
+
+  test('stops a child process and releases its slot when teardown hangs after a stop request', async () => {
+    const { vitest, poolOptions, context, hostsOfVitest, close } = createMockVitest('5.1.0')
+    const worker1 = new FastForksPoolWorker(poolOptions('ok'), context({ stopTimeout: 150 }))
+    await worker1.start()
+    const pid1 = hostsOfVitest()[0]!.child.pid!
+    worker1.send({ __vitest_worker_request__: true, type: 'stop' } as never)
+    await waitForExit(pid1)
+    expect(shared().registries.get(vitest)?.hosts.size).toBe(0)
+
+    const worker2 = new FastForksPoolWorker(poolOptions('ok'), context())
+    await worker2.start()
+    await worker2.stop()
+    await close()
+    expect(hostsOfVitest()).toHaveLength(0)
+  })
+
+  test('close stops a busy child process immediately on Vitest 5 when teardown skips worker.stop()', async () => {
+    const { poolOptions, context, hostsOfVitest, close } = createMockVitest('5.1.0')
+    const worker = new FastForksPoolWorker(poolOptions('ok'), context())
+    await worker.start()
+    const pid = hostsOfVitest()[0]!.child.pid!
+    expect(isAlive(pid)).toBe(true)
+
+    await close()
+    expect(hostsOfVitest()).toHaveLength(0)
+    expect(isAlive(pid)).toBe(false)
+  })
+
+  test('close on Vitest 4 lets an active file finish and stops a hung teardown after stopTimeout', async () => {
+    const active = createMockVitest('4.0.15')
+    const worker1 = new FastForksPoolWorker(active.poolOptions('ok'), active.context({ stopTimeout: 150 }))
+    await worker1.start()
+    const pid1 = active.hostsOfVitest()[0]!.child.pid!
+    const closing = active.close()
+    await delay(250)
+    // No 'stop' request was sent yet, so the running test file is not killed.
+    expect(isAlive(pid1)).toBe(true)
+    await worker1.stop()
+    await closing
+    expect(isAlive(pid1)).toBe(false)
+
+    const stalled = createMockVitest('4.0.15')
+    const worker2 = new FastForksPoolWorker(stalled.poolOptions('ok'), stalled.context({ stopTimeout: 150 }))
+    await worker2.start()
+    const pid2 = stalled.hostsOfVitest()[0]!.child.pid!
+    const stalledClosing = stalled.close()
+    worker2.send({ __vitest_worker_request__: true, type: 'stop' } as never)
+    await stalledClosing
+    expect(stalled.hostsOfVitest()).toHaveLength(0)
+    expect(isAlive(pid2)).toBe(false)
   })
 })
