@@ -57,9 +57,10 @@ interface SharedState {
 const hostScript = fileURLToPath(new URL('./host.cjs', import.meta.url))
 
 // The child processes of each Vitest instance. A child process keeps the
-// execArgv, the env, the inspector, coverage, and resolveCache settings, and
-// the output streams that it started with, so an idle child process runs only
-// test files with the same key.
+// execArgv, the env, the inspector, coverage, resolveCache, and snapshot
+// settings, the native addon, the host script, and the output streams that it
+// started with, so an idle child process runs only test files with the same
+// key.
 //
 // Vite can load this module once per config file (a project config that
 // imports the pool from outside node_modules). Keep one state per process,
@@ -237,6 +238,23 @@ export function needsInspector(options: PoolOptions, context: PoolContext): bool
   return context.inspector || usesInspectorCoverage(options)
 }
 
+function usesSnapshotBlob(options: PoolOptions, context: PoolContext): boolean {
+  return context.snapshot && canUseSnapshotBlob(options.execArgv, options.env.NODE_OPTIONS)
+}
+
+export function hostKey(options: PoolOptions, context: PoolContext): string {
+  return JSON.stringify([
+    context.hostScript ?? hostScript,
+    context.addon,
+    options.execArgv,
+    options.env,
+    needsInspector(options, context),
+    usesInspectorCoverage(options),
+    context.resolveCache,
+    usesSnapshotBlob(options, context),
+  ])
+}
+
 // Like Vitest's forks pool: if a child process does not exit on SIGTERM, for
 // example because a --require module ignores SIGTERM, send SIGKILL.
 const KILL_TIMEOUT = 500
@@ -293,10 +311,7 @@ async function startHost(options: PoolOptions, context: PoolContext, key: string
   let readyToSpawn = false
   registry.starting++
   try {
-    blob =
-      context.snapshot && canUseSnapshotBlob(options.execArgv, options.env.NODE_OPTIONS)
-        ? await getSnapshotBlob(startTimeout)
-        : undefined
+    blob = usesSnapshotBlob(options, context) ? await getSnapshotBlob(startTimeout) : undefined
     readyToSpawn = true
   } finally {
     registry.starting--
@@ -438,14 +453,7 @@ async function acquireHost(options: PoolOptions, context: PoolContext, { reuse =
   // Vitest runs the projects with different maxWorkers one after another. So
   // the limit is the largest maxWorkers of the projects that ran.
   registry.limit = Math.max(registry.limit, projectWorkers(options.project))
-  const key = JSON.stringify([
-    context.hostScript ?? hostScript,
-    options.execArgv,
-    options.env,
-    needsInspector(options, context),
-    usesInspectorCoverage(options),
-    context.resolveCache,
-  ])
+  const key = hostKey(options, context)
   const deadline = performance.now() + FREE_TIMEOUT
   // Vitest 4 can close during the wait below, and then Vitest waits for this
   // file. So start the file also after the close: releaseHost() stops the
