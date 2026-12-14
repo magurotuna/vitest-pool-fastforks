@@ -2,7 +2,7 @@
 // CommonJS loader (host.cts). Runs Vitest's fork entry and connects it to the
 // bridge that the host put on the global object.
 import { statSync } from 'node:fs'
-import { Module, registerHooks, syncBuiltinESMExports, type ResolveHookSync } from 'node:module'
+import { Module, registerHooks, syncBuiltinESMExports, type ImportAttributes, type ResolveHookSync } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { deserializeMessage, serializeMessage } from './ipc.ts'
@@ -32,7 +32,8 @@ const arrayIncludes = uncurryThis(Array.prototype.includes)
 const setHas = uncurryThis(Set.prototype.has)
 const setAdd = uncurryThis(Set.prototype.add)
 const { stringify } = JSON
-const { apply, get: reflectGet } = Reflect
+const { apply, get: reflectGet, ownKeys } = Reflect
+const { assign: objectAssign, create: objectCreate } = Object
 const { isArray } = Array
 const NativeError = Error
 const NativeTypeError = TypeError
@@ -65,6 +66,8 @@ const identify = (url: string): string | undefined => {
 const loadedHere = new Set<string>()
 const inNodeModules = (url: string | undefined): boolean =>
   url !== undefined && startsWith(url, 'file:') && includes(url, '/node_modules/')
+const hasImportAttributes = (attributes: unknown): boolean =>
+  typeof attributes === 'object' && attributes !== null && ownKeys(attributes).length > 0
 // A CommonJS resolution also depends on inputs that the hook does not get:
 // the paths option of require.resolve(), and Module._resolveFilename(),
 // which a test or a library can replace (#47). require() calls
@@ -94,10 +97,20 @@ const resolveHook =
     }
     const key = `${context.parentURL}\0${specifier}\0${arrayJoin(conditions, ',')}\0${stringify(context.importAttributes)}`
     const hit = cache.getResolved(key)
-    if (hit !== undefined) return { url: hit.url, format: hit.format, shortCircuit: true }
+    if (hit !== undefined) {
+      return {
+        url: hit.url,
+        format: hit.format,
+        importAttributes:
+          hit.importAttributes === undefined
+            ? undefined
+            : objectAssign(objectCreate(null) as ImportAttributes, hit.importAttributes),
+        shortCircuit: true,
+      }
+    }
     const result = nextResolve(specifier, context)
     if (startsWith(result.url, 'node:') || inNodeModules(result.url)) {
-      cache.setResolved(key, result.url, result.format)
+      cache.setResolved(key, result.url, result.format, result.importAttributes)
     }
     return result
   }
@@ -108,7 +121,13 @@ const hooks = registerHooks({
     if (!inNodeModules(url)) return nextLoad(url, context)
     const again = setHas(loadedHere, url)
     setAdd(loadedHere, url)
+    // Node.js checks import attributes in its default load step, so a load
+    // with attributes is neither read from nor saved in this URL-only cache.
+    if (hasImportAttributes(context.importAttributes)) return nextLoad(url, context)
     const hit = cache.getLoaded(url)
+    if (hit !== undefined && context.format != null && context.format !== hit.format) {
+      return nextLoad(url, context)
+    }
     if (hit !== undefined && (!again || identify(url) === hit.file)) {
       return { format: hit.format, source: hit.source, shortCircuit: true }
     }

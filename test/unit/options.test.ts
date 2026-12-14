@@ -1,8 +1,9 @@
 import { totalmem } from 'node:os'
+import type { PoolOptions } from 'vitest/node'
 import { describe, expect, test } from 'vite-plus/test'
 import { importFlags } from '../../src/import-flags.ts'
 import { availableMemory, overMemoryLimit, parseMemoryLimit } from '../../src/memory-limit.ts'
-import { splitNodeOptions } from '../../src/node-options.ts'
+import { needsForks, splitNodeOptions } from '../../src/node-options.ts'
 
 describe('parseMemoryLimit', () => {
   test('returns bytes as they are', () => {
@@ -97,5 +98,97 @@ describe('importFlags', () => {
 
   test('ignores --import without a value and other flags', () => {
     expect(importFlags('', ['--require', 'r.cjs', '--import'])).toEqual([])
+  })
+})
+
+describe('needsForks', () => {
+  const poolOptions = ({
+    execArgv = [],
+    env = {},
+    inspectorEnabled = false,
+  }: {
+    execArgv?: string[]
+    env?: Partial<NodeJS.ProcessEnv>
+    inspectorEnabled?: boolean
+  } = {}): PoolOptions =>
+    ({
+      execArgv,
+      env,
+      project: { config: { inspector: { enabled: inspectorEnabled } } },
+    }) as never
+
+  test('is false for ordinary flags', () => {
+    expect(needsForks(poolOptions())).toBe(false)
+    expect(
+      needsForks(
+        poolOptions({
+          execArgv: ['--expose-gc', '--inspect-port=9229', '--report-on-process-timeout'],
+          env: { NODE_OPTIONS: '--conditions=dev --no-worker-snapshot', VSCODE_INSPECTOR_OPTIONS: '' },
+        }),
+      ),
+    ).toBe(false)
+  })
+
+  test('is true when Vitest inspector is enabled or VSCODE_INSPECTOR_OPTIONS attaches', () => {
+    expect(needsForks(poolOptions({ inspectorEnabled: true }))).toBe(true)
+    expect(
+      needsForks(
+        poolOptions({
+          env: { VSCODE_INSPECTOR_OPTIONS: '{"inspectorIpc":"/tmp/cdp.sock","autoAttachMode":"always"}' },
+        }),
+      ),
+    ).toBe(true)
+    expect(
+      needsForks(
+        poolOptions({ env: { VSCODE_INSPECTOR_OPTIONS: '{"inspectorIpc":"/tmp/cdp.sock","autoAttachMode":"smart"}' } }),
+      ),
+    ).toBe(true)
+    expect(
+      needsForks(
+        poolOptions({
+          env: {
+            VSCODE_INSPECTOR_OPTIONS:
+              '{"autoAttachMode":"always"}:::{"inspectorIpc":"/tmp/cdp.sock","autoAttachMode":"onlyWithFlag"}',
+          },
+        }),
+      ),
+    ).toBe(false)
+    expect(
+      needsForks(
+        poolOptions({
+          execArgv: ['--inspect'],
+          env: { VSCODE_INSPECTOR_OPTIONS: '{"inspectorIpc":"/tmp/cdp.sock","autoAttachMode":"onlyWithFlag"}' },
+        }),
+      ),
+    ).toBe(true)
+  })
+
+  test('is true for --compilation-cache only when inspector is active', () => {
+    expect(needsForks(poolOptions({ execArgv: ['--compilation-cache'] }), false)).toBe(false)
+    expect(needsForks(poolOptions({ execArgv: ['--compilation-cache'] }), true)).toBe(true)
+    expect(needsForks(poolOptions({ execArgv: ['-compilation_cache'] }), true)).toBe(true)
+  })
+
+  test.each([
+    '--inspect',
+    '--inspect=9229',
+    '--inspect-brk',
+    '--inspect-brk=127.0.0.1:0',
+    '--inspect_brk=0',
+    '--inspect-brk-node',
+    '--inspect-wait',
+    '--inspect_wait=9229',
+    '--no-node-snapshot',
+    '--no_node_snapshot',
+    '--process-timeout=30s',
+    '--process_timeout=30s',
+  ])('is true for %s in execArgv and in NODE_OPTIONS', (flag) => {
+    expect(needsForks(poolOptions({ execArgv: [flag] }))).toBe(true)
+    expect(needsForks(poolOptions({ env: { NODE_OPTIONS: `--expose-gc "${flag}"` } }))).toBe(true)
+  })
+
+  test('is true for --process-timeout with a separate value argument', () => {
+    expect(needsForks(poolOptions({ execArgv: ['--process-timeout', '30s'] }))).toBe(true)
+    expect(needsForks(poolOptions({ env: { NODE_OPTIONS: '--process-timeout 30s' } }))).toBe(true)
   })
 })

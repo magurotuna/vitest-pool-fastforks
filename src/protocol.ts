@@ -1,5 +1,6 @@
 // Types shared by the main process (pool.ts), the child process (host.cts),
 // and the Environment of a test file (entry.cts).
+import type { ImportAttributes } from 'node:module'
 
 /** The options of a child process, in VITEST_POOL_FASTFORKS_HOST. */
 export interface HostOptions {
@@ -9,6 +10,8 @@ export interface HostOptions {
   forksUrl: string
   /** process.argv[1] of a fork. */
   argv1: string
+  /** Leading flags in process.execArgv added by the pool itself. */
+  injectedExecArgv: number
   /** Create the Environments with an inspector (for V8 coverage). */
   inspector: boolean
   /** Coverage uses a provider other than istanbul. */
@@ -47,6 +50,7 @@ export interface WorkerMessage {
 export interface ResolvedModule {
   url: string
   format: string | null | undefined
+  importAttributes: ImportAttributes | undefined
 }
 
 export interface LoadedModule {
@@ -59,7 +63,12 @@ export interface LoadedModule {
 /** The modules that all Environments of a child process share. */
 export interface ModuleCache {
   getResolved(key: string): ResolvedModule | undefined
-  setResolved(key: string, url: string, format: string | null | undefined): void
+  setResolved(
+    key: string,
+    url: string,
+    format: string | null | undefined,
+    importAttributes: ImportAttributes | undefined,
+  ): void
   getLoaded(url: string): LoadedModule | undefined
   setLoaded(url: string, format: string, source: unknown, file: string): void
   /** 2 seconds before the main process started. A file that changed later is not kept. */
@@ -122,7 +131,8 @@ export interface Addon {
   keepSigchldHandler(): void
   /**
    * Decodes a UTF-8 buffer or view into an external V8 string backed by C++
-   * memory, or returns a string input as it is.
+   * memory, after removing a leading UTF-8 byte order mark (BOM), or returns a
+   * string input as it is.
    */
   externalString(source: unknown): string | undefined
 }
