@@ -105,6 +105,7 @@ const FIXTURES = {
   'separate-configs': ['separate-configs', ['--maxWorkers=2']],
   inspect: ['inspect', ['--inspect=127.0.0.1:9339', '--no-file-parallelism']],
   inspector: ['inspector', ['--maxWorkers=1']],
+  'inspector-freeze': ['inspector', ['--maxWorkers=1'], { FREEZE_FLAGS: '1' }],
   'coverage-v8': ['coverage', ['--maxWorkers=1', '--coverage.enabled', '--coverage.provider=v8']],
   'coverage-istanbul': ['coverage', ['--maxWorkers=1', '--coverage.enabled', '--coverage.provider=istanbul']],
 }
@@ -183,6 +184,7 @@ const vitestMajor = Number(
   JSON.parse(readFileSync(join(dirname(vitest), 'package.json'), 'utf8')).version.split('.')[0],
 )
 
+const { VSCODE_INSPECTOR_OPTIONS: _, ...baseEnv } = process.env
 let failed = false
 for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   const [fixture, args, env = {}] = FIXTURES[name]
@@ -209,7 +211,7 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
       ],
       {
         cwd: join(root, 'fixtures', fixture),
-        env: { ...process.env, ...env, POOL: pool, FASTFORKS_FALLBACK: fallback },
+        env: { ...baseEnv, ...env, POOL: pool, FASTFORKS_FALLBACK: fallback },
         encoding: 'utf8',
         timeout: 120_000,
       },

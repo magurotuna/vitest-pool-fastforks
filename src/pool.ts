@@ -134,11 +134,19 @@ function spawnHost(
   registry: Registry,
   blob: string | undefined,
 ): Host {
+  const inspector = needsInspector(options, context)
+  // V8 shares compiled functions between the Environments through its
+  // compilation cache. When each test file starts and stops precise coverage,
+  // the counts of the shared functions get lost, so V8 coverage differs from a
+  // fork. Pass the flag at startup, because v8.setFlagsFromString() aborts
+  // when --freeze-flags-after-init is set.
+  const injected = [...(blob ? ['--snapshot-blob', blob] : []), ...(inspector ? ['--no-compilation-cache'] : [])]
   const hostOptions: HostOptions = {
     addon: context.addon,
     forksUrl: pathToFileURL(resolve(options.distPath, 'workers/forks.js')).href,
     argv1: resolve(options.distPath, 'workers/forks.js'),
-    inspector: needsInspector(options, context),
+    injectedExecArgv: injected.length,
+    inspector,
     coverage: usesInspectorCoverage(options),
     resolveCache: context.resolveCache,
     cpu: process.env.VITEST_POOL_FASTFORKS_CPU,
@@ -146,7 +154,7 @@ function spawnHost(
     since: performance.timeOrigin - 2000,
   }
   const child = fork(hostScript, [], {
-    execArgv: [...(blob ? ['--snapshot-blob', blob] : []), ...options.execArgv],
+    execArgv: [...injected, ...options.execArgv],
     env: { ...options.env, VITEST_POOL_FASTFORKS_HOST: JSON.stringify(hostOptions) },
     // As in forks, stdin is a pipe that the main process never writes to or
     // ends, so process.stdin in a test file does not end. Node.js destroys
@@ -212,7 +220,7 @@ export function usesInspectorCoverage(options: PoolOptions): boolean {
   return Boolean(coverage?.enabled && coverage.provider !== 'istanbul')
 }
 
-function needsInspector(options: PoolOptions, context: PoolContext): boolean {
+export function needsInspector(options: PoolOptions, context: PoolContext): boolean {
   const forced = process.env.VITEST_POOL_FASTFORKS_INSPECTOR
   if (forced) return forced === '1'
   return context.inspector || usesInspectorCoverage(options)

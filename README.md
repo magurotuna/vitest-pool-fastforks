@@ -145,7 +145,8 @@ The speed-up is largest when a project has many small test files, because then t
 
 ## Limitations
 
-- **Debugging** (`--inspect`, `--inspect-brk`) uses a new process for each test file, like `forks`, because an environment has no debugger connection.
+- **Debugging** (`--inspect`, `--inspect-brk`, `--inspect-wait`, or VS Code Auto Attach) uses a new process for each test file, like `forks`, because an environment has no debugger connection.
+- **`--no-node-snapshot` and `--process-timeout`** also use a new process for each test file, like `forks`: an environment starts from the built-in snapshot of Node.js, and `--process-timeout` counts from the start of a process.
 - **Native addons** can fail, because a child process runs more than one test file and frees the environment of each file. The `forks` pool starts a new process for each file, so it does not have these problems.
   - An addon that does not support more than one context in a process (an addon that uses `NODE_MODULE()` instead of [`NODE_MODULE_INIT()`](https://nodejs.org/api/addons.html#context-aware-addons)) loads only once in a child process, because Node.js does not unload an addon when an environment ends. A later test file that loads the addon fails with `Module did not self-register` ([node-java](https://github.com/joeferner/node-java) 0.19.0). The pool adds the cause to this error.
   - An addon that does not clean up when its Node.js environment ends, as the [Node.js documentation](https://nodejs.org/api/addons.html#worker-support) describes, can cause a memory leak or a crash. The child process can keep the memory of each earlier test file (`re2` 1.27.0 and 1.27.1; 1.27.2 fixes this), or crash in a later test file (`isolated-vm` 7.0.1).
