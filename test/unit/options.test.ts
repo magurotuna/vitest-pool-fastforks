@@ -6,18 +6,47 @@ import { availableMemory, overMemoryLimit, parseMemoryLimit } from '../../src/me
 import { needsForks, splitNodeOptions } from '../../src/node-options.ts'
 
 describe('parseMemoryLimit', () => {
+  const total = 8 * 2 ** 30
+
   test('returns bytes as they are', () => {
     expect(parseMemoryLimit(undefined)).toBe(undefined)
+    expect(parseMemoryLimit(1)).toBe(1)
     expect(parseMemoryLimit(1024)).toBe(1024)
   })
 
-  test('converts a percentage of the system memory to bytes', () => {
-    expect(parseMemoryLimit('10%')).toBe(totalmem() / 10)
-    expect(parseMemoryLimit('12.5%')).toBe(totalmem() / 8)
+  test('converts a percentage of the available memory to bytes', () => {
+    expect(parseMemoryLimit('10%')).toBe(availableMemory(process.constrainedMemory?.(), totalmem()) / 10)
+    expect(parseMemoryLimit('10%', undefined, total)).toBe(total / 10)
+    expect(parseMemoryLimit('10%', 0, total)).toBe(total / 10)
+    expect(parseMemoryLimit('12.5%', undefined, total)).toBe(total / 8)
+    expect(parseMemoryLimit('10%', 2 * 2 ** 30, total)).toBe((2 * 2 ** 30) / 10)
+    expect(parseMemoryLimit('10%', 2 ** 64, total)).toBe(total / 10)
+    expect(parseMemoryLimit('10%', 2 * 2 ** 30, 0)).toBe((2 * 2 ** 30) / 10)
+    expect(parseMemoryLimit('10%', 0, 0)).toBe(undefined)
   })
 
-  test.each(['10', '10 %', '1GB', ''])('rejects %j', (value) => {
-    expect(() => parseMemoryLimit(value)).toThrow('memoryLimit must be a number of bytes or a percentage')
+  test.each([
+    '10',
+    '10 %',
+    '1GB',
+    '',
+    '0%',
+    '0.0%',
+    '0.000000001%',
+    '-10%',
+    `${'9'.repeat(400)}%`,
+    0.5,
+    0,
+    -0,
+    -1,
+    -100,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ])('rejects %s', (value) => {
+    expect(() => parseMemoryLimit(value, undefined, total)).toThrow(
+      'memoryLimit must be a number of bytes (at least 1) or a positive percentage',
+    )
   })
 })
 

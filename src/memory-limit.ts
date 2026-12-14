@@ -1,14 +1,44 @@
 import { totalmem } from 'node:os'
 
-/** Bytes, or a percentage of the memory of the system such as '10%'. */
-export function parseMemoryLimit(value: number | string | undefined): number | undefined {
+/**
+ * Bytes (at least 1), or a percentage of the available memory (the memory of
+ * the system, or process.constrainedMemory() if it is lower) such as '10%'.
+ */
+export function parseMemoryLimit(
+  value: number | string | undefined,
+  constrained?: number,
+  total?: number,
+): number | undefined
+export function parseMemoryLimit(
+  value: number | string | undefined,
+  ...memory: [constrained?: number, total?: number]
+): number | undefined {
   if (value === undefined) return undefined
-  if (typeof value === 'number') return value
-  const match = /^(\d+(?:\.\d+)?)%$/.exec(value)
-  if (!match) {
-    throw new Error(`[vitest-pool-fastforks] memoryLimit must be a number of bytes or a percentage: ${value}`)
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value < 1) {
+      throw new Error(
+        `[vitest-pool-fastforks] memoryLimit must be a number of bytes (at least 1) or a positive percentage such as "10%": ${value}`,
+      )
+    }
+    return value
   }
-  return (totalmem() * Number(match[1])) / 100
+  if (typeof value === 'string') {
+    const match = /^(\d+(?:\.\d+)?)%$/.exec(value)
+    if (match) {
+      const percent = Number(match[1])
+      if (percent > 0 && Number.isFinite(percent)) {
+        const constrained = memory.length > 0 ? memory[0] : process.constrainedMemory?.()
+        const total = memory[1] ?? totalmem()
+        const available = availableMemory(constrained, total)
+        if (available === 0) return undefined
+        const bytes = (available * percent) / 100
+        if (bytes >= 1 && Number.isFinite(bytes)) return bytes
+      }
+    }
+  }
+  throw new Error(
+    `[vitest-pool-fastforks] memoryLimit must be a number of bytes (at least 1) or a positive percentage such as "10%": ${String(value)}`,
+  )
 }
 
 /**
