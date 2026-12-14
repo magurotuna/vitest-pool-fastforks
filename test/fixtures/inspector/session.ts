@@ -4,6 +4,7 @@ import { expect } from "vitest"
 // Each test file compiles branch.ts again, as in a fork, so the block counts
 // are the counts of this file only.
 export async function checkBlockCoverage(): Promise<void> {
+  expect(process.execArgv).not.toContain("--no-compilation-cache")
   const session = new Session()
   session.connect()
   await session.post("Profiler.enable")

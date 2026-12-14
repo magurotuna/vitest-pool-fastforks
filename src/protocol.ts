@@ -10,6 +10,8 @@ export interface HostOptions {
   forksUrl: string
   /** process.argv[1] of a fork. */
   argv1: string
+  /** Leading flags in process.execArgv added by the pool itself. */
+  injectedExecArgv: number
   /** Create the Environments with an inspector (for V8 coverage). */
   inspector: boolean
   /** Coverage uses a provider other than istanbul. */

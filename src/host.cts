@@ -42,17 +42,10 @@ addon.keepSigchldHandler()
 // opened with fs.open() or fs.openSync() (such as unclosed file streams) and
 // left open. Inherited stdio and IPC descriptors stay open.
 const FLAGS = (1 << 1) | (1 << 4) | (options.inspector ? 0 : 1 << 9)
-if (options.inspector) {
-  // V8 shares compiled functions between the Environments through its
-  // compilation cache. When each test file starts and stops precise
-  // coverage, the counts of the shared functions get lost, so V8 coverage
-  // differs from a fork.
-  setFlagsFromString('--no-compilation-cache')
-}
 
 // The Environment sees the same process.argv and process.execArgv as a fork.
 const argv = [process.argv[0]!, options.argv1]
-const execArgv = withoutSnapshotBlob(process.execArgv)
+const execArgv = process.execArgv.slice(options.injectedExecArgv)
 
 // Shared by all Environments in this process. See entry.cts. The entries are
 // made here, not in an Environment: an object keeps the context that made it
@@ -203,7 +196,7 @@ function restoreProcessState(): void {
 }
 
 // The Node.js flags of this process, also from NODE_OPTIONS.
-const flags = [...splitNodeOptions(process.env.NODE_OPTIONS ?? ''), ...process.execArgv]
+const flags = [...splitNodeOptions(process.env.NODE_OPTIONS ?? ''), ...execArgv]
 
 // After a free, V8 does not run a full GC soon, so the heap keeps the
 // garbage of the freed Environment. The heap grows to V8's limit for the old
@@ -313,15 +306,6 @@ function replyFreed(id: number, runningChildren = false): void {
 
 function reply(message: ControlMessage): void {
   process.send!(message)
-}
-
-function withoutSnapshotBlob(args: string[]): string[] {
-  const result: string[] = []
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--snapshot-blob') i++
-    else if (!args[i]!.startsWith('--snapshot-blob=')) result.push(args[i]!)
-  }
-  return result
 }
 
 // Exit on SIGTERM only if something writes a file at exit: the flags that

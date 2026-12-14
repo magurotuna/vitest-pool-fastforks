@@ -2,7 +2,8 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import type { PoolOptions, PoolRunnerInitializer, PoolWorker } from 'vitest/node'
 import { parseMemoryLimit } from './memory-limit.ts'
-import { FastForksPoolWorker } from './pool.ts'
+import { needsForks } from './node-options.ts'
+import { FastForksPoolWorker, needsInspector } from './pool.ts'
 import { detect, isAtLeast } from './support.ts'
 
 export interface FastForksOptions {
@@ -104,9 +105,10 @@ export function fastForks(options: FastForksOptions = {}): PoolRunnerInitializer
         }
         return createForksPoolWorker(poolOptions)
       }
-      // The Environments of this pool have no debugger connection, so a run
-      // with --inspect or --inspect-brk uses a fork for each test file.
-      if (usesDebugger(poolOptions)) return createForksPoolWorker(poolOptions)
+      // Debugger sessions, --no-node-snapshot, --process-timeout, and an
+      // explicit --compilation-cache with V8 inspector need one child process
+      // per test file.
+      if (needsForks(poolOptions, needsInspector(poolOptions, context))) return createForksPoolWorker(poolOptions)
       return new FastForksPoolWorker(poolOptions, context)
     },
   }
@@ -119,11 +121,4 @@ function createForksPoolWorker(poolOptions: PoolOptions): PoolWorker {
   const worker = new ForksPoolWorker(poolOptions)
   Object.defineProperty(worker, 'name', { value: 'fastforks' })
   return worker
-}
-
-function usesDebugger(poolOptions: PoolOptions): boolean {
-  return Boolean(
-    poolOptions.project.config.inspector?.enabled ||
-    poolOptions.execArgv.some((arg) => /^--inspect(-brk|-wait)?(=|$)/.test(arg)),
-  )
 }
