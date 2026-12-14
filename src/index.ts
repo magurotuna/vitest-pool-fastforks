@@ -24,10 +24,12 @@ export interface FastForksOptions {
   /**
    * A child process runs many test files, one after another. When its
    * memory (RSS) after a test file is above this limit, the pool stops it and
-   * starts a new one. Bytes, or a percentage of the system memory such as
-   * `'10%'`. Apart from this limit, the pool also stops a child process when
-   * its JavaScript heap, with garbage that the GC did not collect yet, uses
-   * more than half of the heap limit of V8 (`heap_size_limit`).
+   * starts a new one. Bytes (at least `1`), or a percentage of the available
+   * memory (the system memory, or `process.constrainedMemory()` if it is
+   * lower) such as `'10%'`. Apart from this limit, the pool also stops a
+   * child process when its JavaScript heap, with garbage that the GC did not
+   * collect yet, uses more than half of the heap limit of V8
+   * (`heap_size_limit`).
    * @default the system memory, or the memory limit that Node.js reports for
    * the process (`process.constrainedMemory()`) if it is lower (half of it in
    * watch mode), divided by the number of workers
@@ -67,6 +69,7 @@ let warnedVitest = false
  * reuses.
  */
 export function fastForks(options: FastForksOptions = {}): PoolRunnerInitializer {
+  const memoryLimit = parseMemoryLimit(options.memoryLimit)
   const support = detect()
   if ('reason' in support) {
     const message = `[vitest-pool-fastforks] ${support.reason}.`
@@ -87,7 +90,7 @@ export function fastForks(options: FastForksOptions = {}): PoolRunnerInitializer
   const context = {
     addon: support.addon,
     snapshot: options.snapshot ?? true,
-    memoryLimit: parseMemoryLimit(options.memoryLimit),
+    memoryLimit,
     inspector: options.inspector ?? false,
     resolveCache: options.resolveCache ?? true,
   }

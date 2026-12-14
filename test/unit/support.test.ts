@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vite-plus/test'
+import { fastForks } from '../../src/index.ts'
 import { canUseSnapshotBlob } from '../../src/snapshot.ts'
 import { detect, isAtLeast, platformTag } from '../../src/support.ts'
 
@@ -24,6 +25,14 @@ test('platformTag starts with the platform and the architecture', () => {
 test('detect returns a reason when VITEST_POOL_FASTFORKS=0 is set', () => {
   vi.stubEnv('VITEST_POOL_FASTFORKS', '0')
   expect(detect()).toEqual({ reason: 'VITEST_POOL_FASTFORKS=0 is set' })
+})
+
+test('fastForks validates memoryLimit even when falling back to forks', () => {
+  vi.stubEnv('VITEST_POOL_FASTFORKS', '0')
+  expect(fastForks({ memoryLimit: '10%' }).name).toBe('forks')
+  expect(() => fastForks({ memoryLimit: 0.5 })).toThrow(
+    'memoryLimit must be a number of bytes (at least 1) or a positive percentage',
+  )
 })
 
 describe('canUseSnapshotBlob', () => {

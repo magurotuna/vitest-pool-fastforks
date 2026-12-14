@@ -32,7 +32,7 @@ interface Registry {
   limit: number
   /** Child processes that wait for the snapshot blob, and are not in hosts yet. */
   starting: number
-  /** The default memory limit of a child process. */
+  /** Kept for an older copy of this package that shares this registry. */
   memoryLimit: number
   closed: boolean
   /** From the first test file of a run until the run ends. See attach(). */
@@ -286,17 +286,12 @@ async function startHost(options: PoolOptions, context: PoolContext, key: string
   }
 }
 
-// The default memory limit of a child process is like the one that Vitest uses
-// for the workers of vmForks and vmThreads.
 function getRegistry(options: PoolOptions): Registry {
   const vitest = options.project.vitest
   let registry = registries.get(vitest)
   // Vitest closes and starts again with the same instance when its config
   // changes in watch mode.
   if (!registry || registry.closed) {
-    const { maxWorkers, watch } = vitest.config
-    const workers = Number.isFinite(maxWorkers) && maxWorkers > 0 ? maxWorkers : availableParallelism()
-    const memory = availableMemory(process.constrainedMemory?.(), totalmem()) / (watch ? 2 : 1)
     const created: Registry = {
       hosts: new Set(),
       idle: [],
@@ -304,7 +299,7 @@ function getRegistry(options: PoolOptions): Registry {
       // acquireHost() raises it.
       limit: 0,
       starting: 0,
-      memoryLimit: memory / workers,
+      memoryLimit: defaultMemoryLimit(options.project),
       closed: false,
       inRun: false,
       run: 0,
@@ -319,15 +314,35 @@ function getRegistry(options: PoolOptions): Registry {
   return registry
 }
 
+// The default memory limit of a child process is like the one that Vitest uses
+// for the workers of vmForks and vmThreads.
+export function defaultMemoryLimit(
+  project: PoolOptions['project'],
+  constrained?: number,
+  total?: number,
+  cpus?: number,
+): number
+export function defaultMemoryLimit(
+  project: PoolOptions['project'],
+  ...system: [constrained?: number, total?: number, cpus?: number]
+): number {
+  const constrained = system.length > 0 ? system[0] : process.constrainedMemory?.()
+  const total = system[1] ?? totalmem()
+  const available = availableMemory(constrained, total)
+  if (available === 0) return Number.POSITIVE_INFINITY
+  const cpus = system[2] ?? availableParallelism()
+  const memory = available / (project.vitest.config.watch ? 2 : 1)
+  return memory / projectWorkers(project, cpus)
+}
+
 // The maxWorkers that Vitest uses for the test files of a project. Vitest 5
 // resolves it in the config of each project. Vitest 4 leaves it unset by
 // default, and then uses the root config or a default from the CPU count.
-function projectWorkers(project: PoolOptions['project']): number {
+function projectWorkers(project: PoolOptions['project'], cpus = availableParallelism()): number {
   const valid = (n: number | undefined): n is number => n !== undefined && Number.isFinite(n) && n > 0
   if (valid(project.config.maxWorkers)) return project.config.maxWorkers
   const { maxWorkers, watch } = project.vitest.config
   if (valid(maxWorkers)) return maxWorkers
-  const cpus = availableParallelism()
   return watch ? Math.max(Math.floor(cpus / 2), 1) : Math.max(cpus - 1, 1)
 }
 
@@ -421,7 +436,7 @@ function notifyWaiters(registry: Registry): void {
   for (const waiter of registry.waiters.splice(0)) waiter()
 }
 
-function releaseHost(host: Host, freed: ControlMessage, memoryLimit: number | undefined): void {
+function releaseHost(host: Host, freed: ControlMessage, memoryLimit: number): void {
   const { registry } = host
   // Memory that a test file allocated outside the JavaScript heap, or that
   // V8 does not give back, stays in the child process. So does a leak in the
@@ -431,7 +446,7 @@ function releaseHost(host: Host, freed: ControlMessage, memoryLimit: number | un
   if (
     registry.closed ||
     freed.runningChildren === true ||
-    overMemoryLimit(freed, memoryLimit ?? registry.memoryLimit) ||
+    overMemoryLimit(freed, memoryLimit) ||
     registry.hosts.size > registry.limit
   ) {
     registry.hosts.delete(host)
@@ -526,7 +541,7 @@ export class FastForksPoolWorker implements PoolWorker {
     if (freed) {
       host.files++
       // The limit of this file's project: projects can set different limits.
-      releaseHost(host, freed, this.context.memoryLimit)
+      releaseHost(host, freed, this.context.memoryLimit ?? defaultMemoryLimit(this.options.project))
     }
     await exitAfterClose(host)
   }
