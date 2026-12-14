@@ -5,22 +5,26 @@
 //   inner uv_run() did not see the completion of that request.
 // - A normal exit after free(). When the addon destroyed its v8::Global
 //   handles after Node.js disposed the isolate, this check crashed.
+// - free() of an Environment that left file descriptors open with fs.open(),
+//   fs.openSync(), fs.createReadStream(), and fs.createWriteStream().
 // - free() of an Environment whose child process still runs, or exited.
 // - On Linux, SIGCHLD stays caught after a child process exits, but only after
 //   keepSigchldHandler().
 //
 // Usage: node test/addon.mjs
-import { spawn, spawnSync } from 'node:child_process'
-import { readFileSync, stat } from 'node:fs'
-import { constants } from 'node:os'
+import { fork, spawn, spawnSync } from 'node:child_process'
+import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, stat, writeFileSync } from 'node:fs'
+import { constants, tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getHeapStatistics } from 'node:v8'
 
 const self = fileURLToPath(import.meta.url)
 const addonPath = fileURLToPath(new URL('../build/Release/fastforks.node', import.meta.url))
-// EnvironmentFlags: kOwnsProcessState and kNoCreateInspector, as in host.cts.
-const FLAGS = (1 << 1) | (1 << 9)
+// EnvironmentFlags: kOwnsProcessState, kTrackUnmanagedFds, and
+// kNoCreateInspector, as in host.cts.
+const FLAGS = (1 << 1) | (1 << 4) | (1 << 9)
 const { SIGCHLD } = constants.signals
 
 // Creates an Environment that runs source, and returns its id and its
@@ -59,11 +63,97 @@ const CHECKS = {
     })
     // The child process exits when the event loop has no more work.
   },
+  'free() closes tracked file descriptors and keeps inherited ones'(addon) {
+    const checkName = 'free() closes tracked file descriptors and keeps inherited ones'
+    if (!process.connected) {
+      let gotMessage = false
+      const child = fork(self, [checkName], {
+        stdio: ['pipe', 'inherit', 'inherit', 'ipc'],
+      })
+      child.on('message', (message) => {
+        if (message === 'ok') gotMessage = true
+      })
+      child.on('close', (code, signal) => {
+        process.exit(code === 0 && signal === null && gotMessage ? 0 : 1)
+      })
+      return
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'fastforks-addon-fds-'))
+    writeFileSync(join(dir, 'read.txt'), 'hello world\n')
+    let hostFd = openSync(join(dir, 'host.txt'), 'w')
+    const cleanup = (code) => {
+      const fd = hostFd
+      hostFd = -1
+      if (fd !== -1) closeSync(fd)
+      try {
+        rmSync(dir, { recursive: true, force: true })
+      } catch (error) {
+        void error
+      }
+      process.exit(code)
+    }
+    const { id } = create(
+      addon,
+      `
+      const fs = require('node:fs')
+      const { once } = require('node:events')
+      const { join } = require('node:path')
+      const dir = ${JSON.stringify(dir)}
+      globalThis.opened = (async () => {
+        const syncFd = fs.openSync(join(dir, 'sync.txt'), 'w')
+        const asyncFd = await new Promise((resolve, reject) =>
+          fs.open(join(dir, 'async.txt'), 'w', (err, fd) => (err ? reject(err) : resolve(fd))),
+        )
+        const readStream = fs.createReadStream(join(dir, 'read.txt'), { highWaterMark: 4 })
+        await once(readStream, 'readable')
+        readStream.read()
+        const writeStream = fs.createWriteStream(join(dir, 'write.txt'))
+        await once(writeStream, 'open')
+        await new Promise((resolve, reject) =>
+          writeStream.write('hello', (err) => (err ? reject(err) : resolve())),
+        )
+        globalThis.streams = [readStream, writeStream]
+        return [syncFd, asyncFd, readStream.fd, writeStream.fd]
+      })()
+      `,
+    )
+    addon
+      .global(id)
+      .opened.then((fds) => {
+        for (const fd of fds) fstatSync(fd)
+        addon.free(id, () => {
+          try {
+            for (const fd of fds) {
+              let code
+              try {
+                fstatSync(fd)
+              } catch (error) {
+                code = error.code
+              }
+              if (code !== 'EBADF') cleanup(1)
+            }
+            for (const fd of [0, 1, 2, hostFd]) fstatSync(fd)
+            closeSync(hostFd)
+            hostFd = -1
+            rmSync(dir, { recursive: true })
+            process.send('ok', (error) => process.exit(error ? 1 : 0))
+          } catch {
+            cleanup(1)
+          }
+        })
+      })
+      .catch(() => cleanup(1))
+  },
   'externalString() decodes UTF-8 like TextDecoder across views and buffers'(addon) {
     const decoder = new TextDecoder()
     const cases = [
       Buffer.alloc(0),
       Buffer.from('export const value = 1234567890\n'),
+      Buffer.from('\ufeff'),
+      Buffer.from('\ufeff#!/usr/bin/env node\nexport const value = 1\n'),
+      Buffer.from('\ufeff\ufeffexport const value = 1\n'),
+      Buffer.from('\ufeff日本語 — 🚀\n'),
+      Buffer.from([0xef, 0xbb]),
       Buffer.from('Latin-1: café © £ ÿ \u00a0'),
       Buffer.from('BMP: 日本語 — ✓ ☃ \ufffd'),
       Buffer.from('Astral: 🚀🎉 𝕏 𐍈'),
@@ -84,17 +174,28 @@ const CHECKS = {
     const view = new DataView(padded.buffer, padded.byteOffset + 2, padded.length - 4)
     if (addon.externalString(slice) !== '🚀café') process.exit(1)
     if (addon.externalString(view) !== '🚀café') process.exit(1)
+    const bomPadded = Buffer.from('xx\ufeff#!/usr/bin/env node\nxx')
+    const bomSlice = bomPadded.subarray(2, bomPadded.length - 2)
+    const bomView = new DataView(bomPadded.buffer, bomPadded.byteOffset + 2, bomPadded.length - 4)
+    if (addon.externalString(bomSlice) !== decoder.decode(bomSlice)) process.exit(1)
+    if (addon.externalString(bomView) !== decoder.decode(bomView)) process.exit(1)
     const ab = new Uint8Array([0x61, 0x62, 0x63]).buffer
     const sab = new SharedArrayBuffer(2)
     new Uint8Array(sab).set([0x6f, 0x6b])
     if (addon.externalString(ab) !== 'abc') process.exit(1)
     if (addon.externalString(sab) !== 'ok') process.exit(1)
+    const bomAb = new Uint8Array([0xef, 0xbb, 0xbf, 0x61, 0x62, 0x63]).buffer
+    const bomSab = new SharedArrayBuffer(5)
+    new Uint8Array(bomSab).set([0xef, 0xbb, 0xbf, 0x6f, 0x6b])
+    if (addon.externalString(bomAb) !== 'abc') process.exit(1)
+    if (addon.externalString(bomSab) !== 'ok') process.exit(1)
     const detached = new ArrayBuffer(4)
     const detachedView = new Uint8Array(detached)
     structuredClone(detached, { transfer: [detached] })
     if (addon.externalString(detached) !== '') process.exit(1)
     if (addon.externalString(detachedView) !== '') process.exit(1)
     if (addon.externalString('kept') !== 'kept') process.exit(1)
+    if (addon.externalString('\ufeffkept') !== '\ufeffkept') process.exit(1)
     if (addon.externalString(null) !== undefined) process.exit(1)
     for (let i = 0; i < 1000; i++) {
       const bytes = new Uint8Array(i % 73)
@@ -102,10 +203,15 @@ const CHECKS = {
       if (addon.externalString(bytes) !== decoder.decode(bytes)) process.exit(1)
     }
     const large = Buffer.alloc(4 * 1024 * 1024, 0x61)
+    const largeWithBom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), large])
     const heapBefore = getHeapStatistics().used_heap_size
     const external = addon.externalString(large)
+    const externalFromBom = addon.externalString(largeWithBom)
     const heapDelta = getHeapStatistics().used_heap_size - heapBefore
     if (external.length !== large.length || external[0] !== 'a' || external.at(-1) !== 'a') process.exit(1)
+    if (externalFromBom.length !== large.length || externalFromBom[0] !== 'a' || externalFromBom.at(-1) !== 'a') {
+      process.exit(1)
+    }
     if (heapDelta > 64 * 1024) process.exit(1)
     process.exit(0)
   },

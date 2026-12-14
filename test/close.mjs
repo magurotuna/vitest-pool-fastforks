@@ -5,6 +5,8 @@
 // - while a test file waits for the child process of another file
 // - when a child process does not exit on SIGTERM, also after the memory
 //   limit stopped it
+// - when Vitest's PoolRunner.stop() fails before worker.stop() (as after
+//   STOP_TIMEOUT when an environment's teardown() hangs)
 // - with --cpu-prof, the child process writes its profile
 //
 // Usage: node test/close.mjs
@@ -103,6 +105,46 @@ for (const memoryLimit of [undefined, 1]) {
   const vitest = await start('fast.test.ts', { memoryLimit })
   await vitest.start()
   await close(vitest, memoryLimit === 1 ? 'SIGTERM ignored, after the memory limit' : 'SIGTERM ignored')
+  if (nodeOptions === undefined) delete process.env.NODE_OPTIONS
+  else process.env.NODE_OPTIONS = nodeOptions
+}
+
+// If an environment's teardown() times out at STOP_TIMEOUT, Vitest's
+// PoolRunner.stop() rejects before it calls worker.stop(), leaving the child
+// process busy when Vitest 5 calls close().
+{
+  const base = fastForks({ fallback: 'error' })
+  const pool = {
+    ...base,
+    createPoolWorker(options) {
+      const worker = base.createPoolWorker(options)
+      const send = worker.send.bind(worker)
+      worker.send = (message) => {
+        if (message?.__vitest_worker_request__ && message.type === 'stop') {
+          throw new Error('teardown timed out')
+        }
+        send(message)
+      }
+      return worker
+    },
+  }
+  const preload = join(root, 'ignore-sigterm.cjs').replaceAll('\\', '/')
+  process.env.NODE_OPTIONS = `${nodeOptions ?? ''} --require="${preload}"`
+  const vitest = await createVitest('test', {
+    root,
+    config: false,
+    watch: false,
+    reporters: [],
+    include: ['fast.test.ts'],
+    pool,
+  })
+  vitest.logger.error = () => {}
+  if (!vitest.version.startsWith('4.')) {
+    await vitest.start()
+    await close(vitest, 'when PoolRunner.stop() skips worker.stop()')
+  } else {
+    await vitest.close()
+  }
   if (nodeOptions === undefined) delete process.env.NODE_OPTIONS
   else process.env.NODE_OPTIONS = nodeOptions
 }

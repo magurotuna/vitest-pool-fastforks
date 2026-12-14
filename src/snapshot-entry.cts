@@ -9,11 +9,11 @@
 // initializeGlobalConsole() treats every console property that V8's console
 // and Console.prototype do not have as an inspector method, and sets it to
 // undefined. Vitest's worker uses Console, so put it back.
-const consoleModule: Record<string, unknown> = require('node:console')
-const v8: typeof import('node:v8') = require('node:v8')
-const Console = consoleModule.Console
+const consoleModule = require('node:console')
+const v8 = require('node:v8')
+const Console = Reflect.get(consoleModule, 'Console')
 v8.startupSnapshot.addDeserializeCallback(() => {
-  if (consoleModule.Console === undefined) consoleModule.Console = Console
+  if (Reflect.get(consoleModule, 'Console') === undefined) Reflect.set(consoleModule, 'Console', Console)
 })
 
 // http, https, tls, and http2 cannot be in a snapshot ("global handle not

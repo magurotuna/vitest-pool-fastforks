@@ -1,5 +1,6 @@
 // Types shared by the main process (pool.ts), the child process (host.cts),
 // and the Environment of a test file (entry.cts).
+import type { ImportAttributes } from 'node:module'
 
 /** The options of a child process, in VITEST_POOL_FASTFORKS_HOST. */
 export interface HostOptions {
@@ -9,6 +10,8 @@ export interface HostOptions {
   forksUrl: string
   /** process.argv[1] of a fork. */
   argv1: string
+  /** Leading flags in process.execArgv added by the pool itself. */
+  injectedExecArgv: number
   /** Create the Environments with an inspector (for V8 coverage). */
   inspector: boolean
   /** Coverage uses a provider other than istanbul. */
@@ -40,12 +43,14 @@ export interface ControlMessage {
 /** A message of Vitest between the main process and a test file. */
 export interface WorkerMessage {
   __fastforks: number
-  msg: unknown
+  /** The message, serialized with serializeMessage(). */
+  msg: Uint8Array
 }
 
 export interface ResolvedModule {
   url: string
   format: string | null | undefined
+  importAttributes: ImportAttributes | undefined
 }
 
 export interface LoadedModule {
@@ -58,7 +63,12 @@ export interface LoadedModule {
 /** The modules that all Environments of a child process share. */
 export interface ModuleCache {
   getResolved(key: string): ResolvedModule | undefined
-  setResolved(key: string, url: string, format: string | null | undefined): void
+  setResolved(
+    key: string,
+    url: string,
+    format: string | null | undefined,
+    importAttributes: ImportAttributes | undefined,
+  ): void
   getLoaded(url: string): LoadedModule | undefined
   setLoaded(url: string, format: string, source: unknown, file: string): void
   /** 2 seconds before the main process started. A file that changed later is not kept. */
@@ -78,10 +88,10 @@ export interface RequireMark {
 
 /** What the child process puts on the global object of an Environment. */
 export interface Bridge {
-  /** Sends a message of Vitest to the main process. */
-  post(message: unknown): void
+  /** Sends a serialized message of Vitest to the main process. */
+  post(message: Uint8Array): void
   /** Called when Vitest's fork entry listens for messages. */
-  ready(deliver: (message: unknown) => void): void
+  ready(deliver: (message: Uint8Array) => void): void
   forksUrl: string
   moduleCache: ModuleCache
   addons: LoadedAddons
@@ -104,7 +114,7 @@ export interface Addon {
    */
   load(id: number, source: string): boolean
   /** Calls fn(arg) inside a callback scope of the Environment. */
-  call(id: number, fn: (arg: unknown) => void, arg: unknown): unknown
+  call<T>(id: number, fn: (arg: T) => void, arg: T): unknown
   /** The global object of the Environment. */
   global(id: number): Record<string, unknown>
   /**
@@ -121,7 +131,8 @@ export interface Addon {
   keepSigchldHandler(): void
   /**
    * Decodes a UTF-8 buffer or view into an external V8 string backed by C++
-   * memory, or returns a string input as it is.
+   * memory, after removing a leading UTF-8 byte order mark (BOM), or returns a
+   * string input as it is.
    */
   externalString(source: unknown): string | undefined
 }

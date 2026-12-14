@@ -1,10 +1,12 @@
 // Runs inside each test file's Environment, loaded by the Environment's own
 // CommonJS loader (host.cts). Runs Vitest's fork entry and connects it to the
 // bridge that the host put on the global object.
-import { statSync } from 'node:fs'
-import { Module, registerHooks, syncBuiltinESMExports, type ResolveHookSync } from 'node:module'
+import { statSync, writeSync } from 'node:fs'
+import { Module, registerHooks, syncBuiltinESMExports, type ImportAttributes, type ResolveHookSync } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { inspect } from 'node:util'
+import { deserializeMessage, serializeMessage } from './ipc.ts'
 import type { Bridge, RequireMark } from './protocol.ts'
 
 const bridge = Reflect.get(globalThis, '__vitestPoolFastForks') as Bridge
@@ -30,13 +32,17 @@ const arrayFind = uncurryThis(Array.prototype.find)
 const arrayIncludes = uncurryThis(Array.prototype.includes)
 const setHas = uncurryThis(Set.prototype.has)
 const setAdd = uncurryThis(Set.prototype.add)
+const promiseThen = uncurryThis(Promise.prototype.then)
 const { stringify } = JSON
-const { apply, get: reflectGet } = Reflect
+const { apply, get: reflectGet, ownKeys } = Reflect
+const { assign: objectAssign, create: objectCreate } = Object
 const { isArray } = Array
 const NativeError = Error
-const clone = structuredClone
+const NativeTypeError = TypeError
 const stat = statSync
+const write = writeSync
 const toPath = fileURLToPath
+const format = inspect
 /* oxlint-enable typescript/unbound-method */
 
 // Every Environment starts with empty module caches, so Node.js would resolve
@@ -64,6 +70,8 @@ const identify = (url: string): string | undefined => {
 const loadedHere = new Set<string>()
 const inNodeModules = (url: string | undefined): boolean =>
   url !== undefined && startsWith(url, 'file:') && includes(url, '/node_modules/')
+const hasImportAttributes = (attributes: unknown): boolean =>
+  typeof attributes === 'object' && attributes !== null && ownKeys(attributes).length > 0
 // A CommonJS resolution also depends on inputs that the hook does not get:
 // the paths option of require.resolve(), and Module._resolveFilename(),
 // which a test or a library can replace (#47). require() calls
@@ -93,10 +101,20 @@ const resolveHook =
     }
     const key = `${context.parentURL}\0${specifier}\0${arrayJoin(conditions, ',')}\0${stringify(context.importAttributes)}`
     const hit = cache.getResolved(key)
-    if (hit !== undefined) return { url: hit.url, format: hit.format, shortCircuit: true }
+    if (hit !== undefined) {
+      return {
+        url: hit.url,
+        format: hit.format,
+        importAttributes:
+          hit.importAttributes === undefined
+            ? undefined
+            : objectAssign(objectCreate(null) as ImportAttributes, hit.importAttributes),
+        shortCircuit: true,
+      }
+    }
     const result = nextResolve(specifier, context)
     if (startsWith(result.url, 'node:') || inNodeModules(result.url)) {
-      cache.setResolved(key, result.url, result.format)
+      cache.setResolved(key, result.url, result.format, result.importAttributes)
     }
     return result
   }
@@ -107,7 +125,13 @@ const hooks = registerHooks({
     if (!inNodeModules(url)) return nextLoad(url, context)
     const again = setHas(loadedHere, url)
     setAdd(loadedHere, url)
+    // Node.js checks import attributes in its default load step, so a load
+    // with attributes is neither read from nor saved in this URL-only cache.
+    if (hasImportAttributes(context.importAttributes)) return nextLoad(url, context)
     const hit = cache.getLoaded(url)
+    if (hit !== undefined && context.format != null && context.format !== hit.format) {
+      return nextLoad(url, context)
+    }
     if (hit !== undefined && (!again || identify(url) === hit.file)) {
       return { format: hit.format, source: hit.source, shortCircuit: true }
     }
@@ -150,9 +174,19 @@ if (typeof nodeRegister === 'function') {
 // object and its methods: tests can replace globalThis.process.
 const processObject = process
 const emit = process.emit.bind(process) as (event: string, ...args: unknown[]) => boolean
+const exit = process.exit.bind(process)
+const reallyExit = (process as NodeJS.Process & { reallyExit(code?: number): never }).reallyExit.bind(process)
 const nextTick = process.nextTick.bind(process)
 processObject.send = (message: unknown, ...args: unknown[]): boolean => {
-  bridge.post(message)
+  if (
+    typeof message !== 'string' &&
+    typeof message !== 'object' &&
+    typeof message !== 'number' &&
+    typeof message !== 'boolean'
+  ) {
+    throw new NativeTypeError('The "message" argument must be of type string, object, number, or boolean')
+  }
+  bridge.post(serializeMessage(message))
   const callback = arrayFind(args, (arg) => typeof arg === 'function') as ((error: Error | null) => void) | undefined
   if (callback) nextTick(callback, null)
   return true
@@ -222,9 +256,29 @@ async function start(): Promise<void> {
   await flags.importFlagModules()
   resolveFilename = reflectGet(Module, '_resolveFilename')
   await import(bridge.forksUrl)
-  // Messages arrive as host objects; copy them into this realm, as the IPC
-  // channel of a fork does.
-  bridge.ready((message) => emit('message', clone(message)))
+  // Messages arrive as node:v8 serialized bytes; deserialize them in this
+  // realm, so that Buffer values are Buffer instances of this realm.
+  bridge.ready((bytes) => emit('message', deserializeMessage(bytes)))
 }
 
-void start()
+// If an --import module throws or rejects and an 'unhandledRejection' listener
+// (or --unhandled-rejections=warn) handles the rejection, Node.js does not
+// exit, and the bridge.ready() method never runs. Write the error with the
+// writeSync() function and exit with code 1, like a fork when an --import
+// module fails.
+void promiseThen(start(), undefined, (error: unknown) => {
+  let text: string
+  try {
+    text = `${format(error)}\n`
+  } catch {
+    text = 'vitest-pool-fastforks: An error occurred when the environment of a test file started.\n'
+  }
+  try {
+    write(2, text)
+  } catch {}
+  try {
+    exit(1)
+  } finally {
+    reallyExit(1)
+  }
+})

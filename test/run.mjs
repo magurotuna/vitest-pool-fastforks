@@ -43,6 +43,9 @@ const FIXTURES = {
   // first one left a keep-alive connection open.
   fetch: ['fetch', ['--maxWorkers=1']],
   // One child process runs both files, so the second file starts after the
+  // first one left descriptors and streams open.
+  'unmanaged-fds': ['unmanaged-fds', ['--maxWorkers=1']],
+  // One child process runs both files, so the second file starts after the
   // first one changed TZ, process.env, and the umask. Vitest starts with TZ=UTC.
   timezone: ['timezone', ['--maxWorkers=1'], { TZ: 'UTC' }],
   // TZ from the env option.
@@ -62,6 +65,7 @@ const FIXTURES = {
   ],
   handles: ['handles', []],
   process: ['process', []],
+  'ipc-buffer': ['ipc-buffer', ['--maxWorkers=1']],
   'hook-globals': ['hook-globals', []],
   callbacks: ['callbacks', []],
   'freed-registry': ['freed-registry', ['--maxWorkers=1']],
@@ -81,12 +85,14 @@ const FIXTURES = {
   // One child process runs all files, so a later file sees the cache that an
   // earlier file filled.
   'module-register': ['module-register', ['--maxWorkers=1']],
+  'load-cache': ['load-cache', ['--maxWorkers=1']],
   'crash-on-create': ['crash-on-create', ['--maxWorkers=1']],
   'crash-on-free': ['crash-on-free', ['--maxWorkers=1']],
   // A --require or --import module that throws only in the Environment of a
   // test file. No test file starts, and the output has the error.
   'preload-throws': ['preload-throws', [], { PRELOAD: 'require' }],
   'preload-throws-import': ['preload-throws', [], { PRELOAD: 'import' }],
+  'preload-throws-import-listener': ['preload-throws', [], { PRELOAD: 'import-listener' }],
   // An 'uncaughtException' listener handles the error. No test file starts,
   // and with this pool, the output has the cause.
   'preload-throws-listener': ['preload-throws', [], { PRELOAD: 'listener' }],
@@ -101,6 +107,7 @@ const FIXTURES = {
   'separate-configs': ['separate-configs', ['--maxWorkers=2']],
   inspect: ['inspect', ['--inspect=127.0.0.1:9339', '--no-file-parallelism']],
   inspector: ['inspector', ['--maxWorkers=1']],
+  'inspector-freeze': ['inspector', ['--maxWorkers=1'], { FREEZE_FLAGS: '1' }],
   'coverage-v8': ['coverage', ['--maxWorkers=1', '--coverage.enabled', '--coverage.provider=v8']],
   'coverage-istanbul': ['coverage', ['--maxWorkers=1', '--coverage.enabled', '--coverage.provider=istanbul']],
 }
@@ -110,7 +117,12 @@ const FIXTURES = {
 const OUTPUT = {
   'preload-throws': [['stderr', 'PRELOAD-THROWS: a --require module throws']],
   'preload-throws-import': [['stderr', 'PRELOAD-THROWS: an --import module throws']],
+  'preload-throws-import-listener': [['stderr', 'PRELOAD-THROWS: an --import module throws']],
   'preload-throws-listener': [['stderr', "An 'uncaughtException' listener handled the error", 'fastforks']],
+  'unmanaged-fds': [
+    ['stdout', 'AFTER-UNMANAGED-FDS-STDOUT'],
+    ['stderr', 'AFTER-UNMANAGED-FDS-STDERR'],
+  ],
 }
 
 // Runs before Vitest starts with each pool.
@@ -125,12 +137,18 @@ const BEFORE = {
   zombie: (dir, pool) => rmSync(join(dir, `pid-${pool}`), { force: true }),
   chdir: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   fetch: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'unmanaged-fds': (dir, pool) => {
+    rmSync(join(dir, `pids-${pool}`), { force: true })
+    rmSync(join(dir, `state-${pool}.json`), { force: true })
+  },
   timezone: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'timezone-env': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'no-module-runner': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   isolate: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'isolate-false': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'ipc-buffer': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'coverage-subprocess': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'load-cache': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'legacy-addon': (dir, pool) => {
     rmSync(join(dir, `hints-${pool}`), { force: true })
     if (legacyAddonBuilt) return
@@ -170,6 +188,7 @@ const vitestMajor = Number(
   JSON.parse(readFileSync(join(dirname(vitest), 'package.json'), 'utf8')).version.split('.')[0],
 )
 
+const { VSCODE_INSPECTOR_OPTIONS: _, ...baseEnv } = process.env
 let failed = false
 for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   const [fixture, args, env = {}] = FIXTURES[name]
@@ -196,7 +215,7 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
       ],
       {
         cwd: join(root, 'fixtures', fixture),
-        env: { ...process.env, ...env, POOL: pool, FASTFORKS_FALLBACK: fallback },
+        env: { ...baseEnv, ...env, POOL: pool, FASTFORKS_FALLBACK: fallback },
         encoding: 'utf8',
         timeout: 120_000,
       },
@@ -307,6 +326,8 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   // the pool changed the working directory back.
   // fetch: in more than one child process, no file starts after a file that
   // left a connection open.
+  // unmanaged-fds: in more than one child process, the second file does not
+  // check the descriptors that the first file left open.
   // timezone: in more than one child process, the second file does not check
   // that the pool put TZ, process.env, and the umask back.
   // no-module-runner: in more than one child process, the second file does not
@@ -322,12 +343,15 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
     stdin: 1,
     chdir: 1,
     fetch: 1,
+    'unmanaged-fds': 1,
     timezone: 1,
     'timezone-env': 1,
     'no-module-runner': 1,
     isolate: 1,
     'isolate-false': 1,
+    'ipc-buffer': 1,
     'coverage-subprocess': 1,
+    'load-cache': 1,
   }[name]
   if (childProcesses !== undefined && pools.includes('fastforks') && fallback === 'error') {
     let pids

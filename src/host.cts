@@ -2,6 +2,7 @@
 // addon and runs Vitest's fork entry inside it (entry.cts). Messages from the
 // main process are routed by worker id.
 import { appendFileSync, writeFileSync, writeSync } from 'node:fs'
+import type { ImportAttributes } from 'node:module'
 import { join } from 'node:path'
 import { getHeapStatistics, setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
@@ -21,10 +22,10 @@ interface Environment {
   id: number
   /** The id of the Environment in the addon. */
   sid: number
-  /** Delivers a message to Vitest's fork entry in the Environment. */
-  deliver: ((message: unknown) => void) | undefined
+  /** Delivers a serialized message to Vitest's fork entry in the Environment. */
+  deliver: ((message: Uint8Array) => void) | undefined
   /** Messages that arrived before the fork entry listened. */
-  queue: unknown[]
+  queue: Uint8Array[]
 }
 
 const options: HostOptions = JSON.parse(process.env.VITEST_POOL_FASTFORKS_HOST!)
@@ -32,22 +33,19 @@ delete process.env.VITEST_POOL_FASTFORKS_HOST
 const addon: Addon = require(options.addon)
 addon.keepSigchldHandler()
 
-// EnvironmentFlags: kOwnsProcessState, and kNoCreateInspector unless the
-// tests need node:inspector (V8 coverage, or the inspector option). Without
-// kOwnsProcessState, process.chdir() in a test fails a CHECK and aborts this
-// process, because the restored context keeps the main thread's methods.
-const FLAGS = (1 << 1) | (options.inspector ? 0 : 1 << 9)
-if (options.inspector) {
-  // V8 shares compiled functions between the Environments through its
-  // compilation cache. When each test file starts and stops precise
-  // coverage, the counts of the shared functions get lost, so V8 coverage
-  // differs from a fork.
-  setFlagsFromString('--no-compilation-cache')
-}
+// EnvironmentFlags: kOwnsProcessState (1 << 1), kTrackUnmanagedFds (1 << 4),
+// and kNoCreateInspector (1 << 9) unless the tests need node:inspector (V8
+// coverage, or the inspector option). Without kOwnsProcessState,
+// process.chdir() in a test fails a CHECK and aborts this process, because the
+// restored context keeps the main thread's methods. With kTrackUnmanagedFds,
+// FreeEnvironment() closes the numeric file descriptors that the Environment
+// opened with fs.open() or fs.openSync() (such as unclosed file streams) and
+// left open. Inherited stdio and IPC descriptors stay open.
+const FLAGS = (1 << 1) | (1 << 4) | (options.inspector ? 0 : 1 << 9)
 
 // The Environment sees the same process.argv and process.execArgv as a fork.
 const argv = [process.argv[0]!, options.argv1]
-const execArgv = withoutSnapshotBlob(process.execArgv)
+const execArgv = process.execArgv.slice(options.injectedExecArgv)
 
 // Shared by all Environments in this process. See entry.cts. The entries are
 // made here, not in an Environment: an object keeps the context that made it
@@ -57,9 +55,38 @@ const resolved = new Map<string, ResolvedModule>()
 const loaded = new Map<string, LoadedModule>()
 const moduleCache: Bridge['moduleCache'] = {
   getResolved: (key) => resolved.get(key),
-  setResolved: (key, url, format) => void resolved.set(key, { url, format }),
+  setResolved: (key, url, format, importAttributes) => {
+    let copiedAttributes: ImportAttributes | undefined
+    if (importAttributes != null) {
+      if (typeof importAttributes !== 'object') return
+      try {
+        const proto = Reflect.getPrototypeOf(importAttributes)
+        if (proto !== null && Reflect.getPrototypeOf(proto) !== null) return
+        copiedAttributes = Object.create(null) as ImportAttributes
+        for (const name of Reflect.ownKeys(importAttributes)) {
+          if (typeof name !== 'string') return
+          const descriptor = Reflect.getOwnPropertyDescriptor(importAttributes, name)
+          if (
+            !descriptor ||
+            !descriptor.enumerable ||
+            !('value' in descriptor) ||
+            (typeof descriptor.value !== 'string' && descriptor.value !== undefined)
+          ) {
+            return
+          }
+          copiedAttributes[name] = descriptor.value
+        }
+      } catch {
+        return
+      }
+    }
+    resolved.set(key, { url, format, importAttributes: copiedAttributes })
+  },
   getLoaded: (url) => loaded.get(url),
   setLoaded: (url, format, source, file) => {
+    // The CommonJS default load step keeps a leading UTF-8 BOM in the string
+    // that it returns, which breaks #! ES modules on a later import().
+    if (typeof source === 'string' && source.charCodeAt(0) === 0xfeff) return
     const external = addon.externalString(source)
     if (external !== undefined) loaded.set(url, { format, source: external, file })
   },
@@ -147,7 +174,7 @@ function create(id: number, nextRun: number): void {
 // Run the Environment's listener inside its callback scope, so that the
 // nextTick callbacks that it schedules run now, not at the Environment's next
 // timer or I/O callback.
-function send(s: Environment, message: unknown): void {
+function send(s: Environment, message: Uint8Array): void {
   if (environments.get(s.id) === s) addon.call(s.sid, s.deliver!, message)
 }
 
@@ -169,7 +196,7 @@ function restoreProcessState(): void {
 }
 
 // The Node.js flags of this process, also from NODE_OPTIONS.
-const flags = [...splitNodeOptions(process.env.NODE_OPTIONS ?? ''), ...process.execArgv]
+const flags = [...splitNodeOptions(process.env.NODE_OPTIONS ?? ''), ...execArgv]
 
 // After a free, V8 does not run a full GC soon, so the heap keeps the
 // garbage of the freed Environment. The heap grows to V8's limit for the old
@@ -279,15 +306,6 @@ function replyFreed(id: number, runningChildren = false): void {
 
 function reply(message: ControlMessage): void {
   process.send!(message)
-}
-
-function withoutSnapshotBlob(args: string[]): string[] {
-  const result: string[] = []
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--snapshot-blob') i++
-    else if (!args[i]!.startsWith('--snapshot-blob=')) result.push(args[i]!)
-  }
-  return result
 }
 
 // Exit on SIGTERM only if something writes a file at exit: the flags that

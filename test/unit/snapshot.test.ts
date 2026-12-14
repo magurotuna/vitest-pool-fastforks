@@ -1,4 +1,16 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test'
@@ -79,5 +91,117 @@ describe.skipIf(process.platform === 'win32')('prepareCacheDir', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+})
+
+test('getSnapshotBlob stops a hung --build-snapshot process and removes the temporary file', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fastforks-snapshot-timeout-'))
+  const cacheRoot = join(root, 'tmp')
+  mkdirSync(cacheRoot, { mode: 0o700 })
+  const hungEntry = join(root, 'hung-snapshot-entry.cjs')
+  const pidFile = join(root, 'pid')
+  writeFileSync(
+    hungEntry,
+    [
+      'const fs = require("node:fs")',
+      'process.on("SIGTERM", () => {})',
+      `fs.writeFileSync(${JSON.stringify(`${pidFile}.tmp`)}, String(process.pid))`,
+      `fs.renameSync(${JSON.stringify(`${pidFile}.tmp`)}, ${JSON.stringify(pidFile)})`,
+      'setInterval(() => {}, 10_000)',
+    ].join('\n'),
+  )
+  let pid: number | undefined
+  try {
+    vi.stubEnv('TMPDIR', cacheRoot)
+    vi.stubEnv('TEMP', cacheRoot)
+    vi.stubEnv('TMP', cacheRoot)
+    vi.resetModules()
+    const { getSnapshotBlob } = await import('../../src/snapshot.ts')
+    expect(await getSnapshotBlob(2_000, hungEntry)).toBeUndefined()
+    const raw = readFileSync(pidFile, 'utf8').trim()
+    pid = Number(raw)
+    expect(raw.length > 0 && Number.isInteger(pid) && pid > 0).toBe(true)
+    expect(() => process.kill(pid!, 0)).toThrow()
+    const dirs = readdirSync(cacheRoot)
+    expect(dirs).toHaveLength(1)
+    expect(readdirSync(join(cacheRoot, dirs[0]!))).toEqual([])
+  } finally {
+    if (pid !== undefined && Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {}
+    }
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+describe('snapshot blob build and discard', () => {
+  let root: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'fastforks-blob-test-'))
+    vi.stubEnv('TMPDIR', root)
+    vi.stubEnv('TEMP', root)
+    vi.stubEnv('TMP', root)
+  })
+  afterEach(() => {
+    vi.doUnmock('node:fs')
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  test('builds a snapshot without inheriting NODE_OPTIONS and uses a NODE_OPTIONS-independent cache key', async () => {
+    vi.stubEnv('NODE_OPTIONS', '--disable-proto=delete')
+    vi.resetModules()
+    const first = await import('../../src/snapshot.ts')
+    const blob = await first.getSnapshotBlob()
+    expect(blob).toBeDefined()
+    expect(existsSync(blob!)).toBe(true)
+
+    const output = execFileSync(
+      process.execPath,
+      [
+        '--snapshot-blob',
+        blob!,
+        '-p',
+        'JSON.stringify({ own: Object.hasOwn(Object.prototype, "__proto__"), proto: ({}).__proto__ === Object.prototype })',
+      ],
+      {
+        env: { ...process.env, NODE_OPTIONS: '' },
+        encoding: 'utf8',
+      },
+    )
+    expect(JSON.parse(output.trim())).toEqual({ own: true, proto: true })
+
+    vi.stubEnv('NODE_OPTIONS', '')
+    vi.resetModules()
+    const second = await import('../../src/snapshot.ts')
+    expect(await second.getSnapshotBlob()).toBe(blob)
+  })
+
+  test('discardSnapshotBlob clears pending before removing the file and ignores rmSync lock errors', async () => {
+    let failRemove = false
+    vi.resetModules()
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('node:fs')>()
+      return {
+        ...actual,
+        rmSync: (path: Parameters<typeof actual.rmSync>[0], options?: Parameters<typeof actual.rmSync>[1]) => {
+          if (failRemove) {
+            const error: NodeJS.ErrnoException = new Error('EBUSY: resource busy or locked')
+            error.code = 'EBUSY'
+            throw error
+          }
+          actual.rmSync(path, options)
+        },
+      }
+    })
+    const snapshot = await import('../../src/snapshot.ts')
+    const blob = await snapshot.getSnapshotBlob()
+    expect(blob).toBeDefined()
+
+    failRemove = true
+    expect(() => snapshot.discardSnapshotBlob(blob!)).not.toThrow()
+    expect(await snapshot.getSnapshotBlob()).toBeUndefined()
+    expect(existsSync(blob!)).toBe(true)
   })
 })

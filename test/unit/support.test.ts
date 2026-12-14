@@ -9,10 +9,29 @@ describe('isAtLeast', () => {
     ['26.13.0', true],
     ['27.0.0', true],
     ['26.11', true],
+    ['26.11.0-rc.1', true],
+    ['26.11.0-nightly20261201', true],
+    ['26.11.1-rc.1', true],
+    ['26.11.0+build.1', true],
+    ['26.11.0-rc.1+build.1', true],
     ['26.10.9', false],
+    ['26.10.9-rc.1', false],
+    ['26.10.9+build.1', false],
     ['25.99.0', false],
+    ['', false],
+    ['invalid', false],
   ])('%s is v26.11.0 or later: %s', (version, expected) => {
     expect(isAtLeast(version, [26, 11, 0])).toBe(expected)
+  })
+
+  test.each([
+    ['4.0.10', true],
+    ['4.0.10-beta.1', true],
+    ['4.0.11-rc.1', true],
+    ['5.0.0-beta.1', true],
+    ['4.0.9-beta.1', false],
+  ])('%s is Vitest v4.0.10 or later: %s', (version, expected) => {
+    expect(isAtLeast(version, [4, 0, 10])).toBe(expected)
   })
 })
 
@@ -35,19 +54,45 @@ test('fastForks validates memoryLimit even when falling back to forks', () => {
   )
 })
 
+test('detect returns a reason instead of throwing when finding the addon throws', async () => {
+  vi.stubEnv('VITEST_POOL_FASTFORKS', '')
+  vi.resetModules()
+  vi.doMock('node:fs', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('node:fs')>()
+    return {
+      ...actual,
+      existsSync: () => {
+        throw new Error('EACCES: permission denied')
+      },
+    }
+  })
+  try {
+    const mocked = await import('../../src/support.ts')
+    expect(mocked.detect()).toEqual({ reason: 'the native addon failed to load: EACCES: permission denied' })
+  } finally {
+    vi.doUnmock('node:fs')
+  }
+})
+
 describe('canUseSnapshotBlob', () => {
   test('allows no flags and the flags that behave the same with the blob', () => {
     expect(canUseSnapshotBlob([])).toBe(true)
     expect(canUseSnapshotBlob(['--conditions', 'development', '--expose-gc'])).toBe(true)
     expect(canUseSnapshotBlob(['--import=./setup.mjs'], '--max-old-space-size=4096 --enable-source-maps')).toBe(true)
+    expect(canUseSnapshotBlob(['--title', 'worker', '--disable-proto', 'delete'])).toBe(true)
+    expect(canUseSnapshotBlob(['--title=worker', '--disable-proto=throw'])).toBe(true)
+    expect(canUseSnapshotBlob([], '--title "worker 1" --disable-proto delete')).toBe(true)
   })
 
   test('does not read the value of a flag as a flag', () => {
     expect(canUseSnapshotBlob(['-C', '--experimental-eventsource'])).toBe(true)
+    expect(canUseSnapshotBlob(['--title', '--experimental-eventsource'])).toBe(true)
+    expect(canUseSnapshotBlob(['--disable-proto', '--no-experimental-global-navigator'])).toBe(true)
   })
 
   test('rejects other flags in execArgv and in NODE_OPTIONS', () => {
     expect(canUseSnapshotBlob(['--experimental-eventsource'])).toBe(false)
     expect(canUseSnapshotBlob([], '--no-experimental-global-navigator')).toBe(false)
+    expect(canUseSnapshotBlob(['--experimental-eventsource'], '--title')).toBe(false)
   })
 })
