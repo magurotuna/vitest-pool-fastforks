@@ -6,6 +6,7 @@ import { Module, registerHooks, syncBuiltinESMExports, type ImportAttributes, ty
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inspect } from 'node:util'
+import { deserializeMessage, serializeMessage } from './ipc.ts'
 import type { Bridge, RequireMark } from './protocol.ts'
 
 const bridge = Reflect.get(globalThis, '__vitestPoolFastForks') as Bridge
@@ -37,7 +38,7 @@ const { apply, get: reflectGet, ownKeys } = Reflect
 const { assign: objectAssign, create: objectCreate } = Object
 const { isArray } = Array
 const NativeError = Error
-const clone = structuredClone
+const NativeTypeError = TypeError
 const stat = statSync
 const write = writeSync
 const toPath = fileURLToPath
@@ -177,7 +178,15 @@ const exit = process.exit.bind(process)
 const reallyExit = (process as NodeJS.Process & { reallyExit(code?: number): never }).reallyExit.bind(process)
 const nextTick = process.nextTick.bind(process)
 processObject.send = (message: unknown, ...args: unknown[]): boolean => {
-  bridge.post(message)
+  if (
+    typeof message !== 'string' &&
+    typeof message !== 'object' &&
+    typeof message !== 'number' &&
+    typeof message !== 'boolean'
+  ) {
+    throw new NativeTypeError('The "message" argument must be of type string, object, number, or boolean')
+  }
+  bridge.post(serializeMessage(message))
   const callback = arrayFind(args, (arg) => typeof arg === 'function') as ((error: Error | null) => void) | undefined
   if (callback) nextTick(callback, null)
   return true
@@ -247,9 +256,9 @@ async function start(): Promise<void> {
   await flags.importFlagModules()
   resolveFilename = reflectGet(Module, '_resolveFilename')
   await import(bridge.forksUrl)
-  // Messages arrive as host objects; copy them into this realm, as the IPC
-  // channel of a fork does.
-  bridge.ready((message) => emit('message', clone(message)))
+  // Messages arrive as node:v8 serialized bytes; deserialize them in this
+  // realm, so that Buffer values are Buffer instances of this realm.
+  bridge.ready((bytes) => emit('message', deserializeMessage(bytes)))
 }
 
 // If an --import module throws or rejects and an 'unhandledRejection' listener

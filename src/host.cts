@@ -22,10 +22,10 @@ interface Environment {
   id: number
   /** The id of the Environment in the addon. */
   sid: number
-  /** Delivers a message to Vitest's fork entry in the Environment. */
-  deliver: ((message: unknown) => void) | undefined
+  /** Delivers a serialized message to Vitest's fork entry in the Environment. */
+  deliver: ((message: Uint8Array) => void) | undefined
   /** Messages that arrived before the fork entry listened. */
-  queue: unknown[]
+  queue: Uint8Array[]
 }
 
 const options: HostOptions = JSON.parse(process.env.VITEST_POOL_FASTFORKS_HOST!)
@@ -174,7 +174,7 @@ function create(id: number, nextRun: number): void {
 // Run the Environment's listener inside its callback scope, so that the
 // nextTick callbacks that it schedules run now, not at the Environment's next
 // timer or I/O callback.
-function send(s: Environment, message: unknown): void {
+function send(s: Environment, message: Uint8Array): void {
   if (environments.get(s.id) === s) addon.call(s.sid, s.deliver!, message)
 }
 
