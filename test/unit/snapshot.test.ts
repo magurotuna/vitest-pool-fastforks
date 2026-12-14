@@ -1,4 +1,15 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test'
@@ -80,4 +91,45 @@ describe.skipIf(process.platform === 'win32')('prepareCacheDir', () => {
       warn.mockRestore()
     }
   })
+})
+
+test('getSnapshotBlob stops a hung --build-snapshot process and removes the temporary file', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fastforks-snapshot-timeout-'))
+  const cacheRoot = join(root, 'tmp')
+  mkdirSync(cacheRoot, { mode: 0o700 })
+  const hungEntry = join(root, 'hung-snapshot-entry.cjs')
+  const pidFile = join(root, 'pid')
+  writeFileSync(
+    hungEntry,
+    [
+      'const fs = require("node:fs")',
+      'process.on("SIGTERM", () => {})',
+      `fs.writeFileSync(${JSON.stringify(`${pidFile}.tmp`)}, String(process.pid))`,
+      `fs.renameSync(${JSON.stringify(`${pidFile}.tmp`)}, ${JSON.stringify(pidFile)})`,
+      'setInterval(() => {}, 10_000)',
+    ].join('\n'),
+  )
+  let pid: number | undefined
+  try {
+    vi.stubEnv('TMPDIR', cacheRoot)
+    vi.stubEnv('TEMP', cacheRoot)
+    vi.stubEnv('TMP', cacheRoot)
+    vi.resetModules()
+    const { getSnapshotBlob } = await import('../../src/snapshot.ts')
+    expect(await getSnapshotBlob(2_000, hungEntry)).toBeUndefined()
+    const raw = readFileSync(pidFile, 'utf8').trim()
+    pid = Number(raw)
+    expect(raw.length > 0 && Number.isInteger(pid) && pid > 0).toBe(true)
+    expect(() => process.kill(pid!, 0)).toThrow()
+    const dirs = readdirSync(cacheRoot)
+    expect(dirs).toHaveLength(1)
+    expect(readdirSync(join(cacheRoot, dirs[0]!))).toEqual([])
+  } finally {
+    if (pid !== undefined && Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {}
+    }
+    rmSync(root, { recursive: true, force: true })
+  }
 })

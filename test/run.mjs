@@ -91,6 +91,7 @@ const FIXTURES = {
   // test file. No test file starts, and the output has the error.
   'preload-throws': ['preload-throws', [], { PRELOAD: 'require' }],
   'preload-throws-import': ['preload-throws', [], { PRELOAD: 'import' }],
+  'preload-throws-import-listener': ['preload-throws', [], { PRELOAD: 'import-listener' }],
   // An 'uncaughtException' listener handles the error. No test file starts,
   // and with this pool, the output has the cause.
   'preload-throws-listener': ['preload-throws', [], { PRELOAD: 'listener' }],
@@ -115,6 +116,7 @@ const FIXTURES = {
 const OUTPUT = {
   'preload-throws': [['stderr', 'PRELOAD-THROWS: a --require module throws']],
   'preload-throws-import': [['stderr', 'PRELOAD-THROWS: an --import module throws']],
+  'preload-throws-import-listener': [['stderr', 'PRELOAD-THROWS: an --import module throws']],
   'preload-throws-listener': [['stderr', "An 'uncaughtException' listener handled the error", 'fastforks']],
   'unmanaged-fds': [
     ['stdout', 'AFTER-UNMANAGED-FDS-STDOUT'],
