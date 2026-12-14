@@ -9,6 +9,7 @@ import { resolve } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { PoolOptions, PoolWorker, WorkerRequest } from 'vitest/node'
+import { deserializeMessage, serializeMessage } from './ipc.ts'
 import type { ControlMessage, ControlType, HostOptions, WorkerMessage } from './protocol.ts'
 import { availableMemory, overMemoryLimit } from './memory-limit.ts'
 import { canUseSnapshotBlob, discardSnapshotBlob, getSnapshotBlob } from './snapshot.ts'
@@ -374,6 +375,7 @@ async function acquireHost(options: PoolOptions, context: PoolContext, { reuse =
   // the limit is the largest maxWorkers of the projects that ran.
   registry.limit = Math.max(registry.limit, projectWorkers(options.project))
   const key = JSON.stringify([
+    hostScript,
     options.execArgv,
     options.env,
     needsInspector(options, context),
@@ -552,7 +554,8 @@ export class FastForksPoolWorker implements PoolWorker {
     // Vitest can cancel the run (for example with --bail) before start() has
     // a child process. The test file has not started yet, so drop the
     // message.
-    this.host?.child.send({ __fastforks: this.id, msg: message } satisfies WorkerMessage)
+    if (!this.host) return
+    this.host.child.send({ __fastforks: this.id, msg: serializeMessage(message) } satisfies WorkerMessage)
   }
 
   on(event: string, callback: (...args: any[]) => void): void {
@@ -568,6 +571,6 @@ export class FastForksPoolWorker implements PoolWorker {
   }
 
   deserialize(data: unknown): unknown {
-    return data
+    return data instanceof Uint8Array ? deserializeMessage(data) : data
   }
 }
