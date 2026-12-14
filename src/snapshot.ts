@@ -10,7 +10,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { splitNodeOptions } from './node-options.ts'
 
-const entry = fileURLToPath(new URL('./snapshot-entry.cjs', import.meta.url))
+const entry = fileURLToPath(
+  new URL(import.meta.url.endsWith('.ts') ? './snapshot-entry.cts' : './snapshot-entry.cjs', import.meta.url),
+)
 const packageJson = fileURLToPath(new URL('../package.json', import.meta.url))
 
 // Node.js runs pre-execution again after it restores a blob, but some flags
@@ -54,21 +56,24 @@ const TAKES_VALUE = new Set([
   '--cpu-prof-interval',
   '--cpu-prof-name',
   '--diagnostic-dir',
+  '--disable-proto',
   '--heap-prof-dir',
   '--heap-prof-interval',
   '--heap-prof-name',
   '--import',
   '--require',
   '-r',
+  '--title',
 ])
 
 /** Whether the blob behaves the same as no blob with these Node.js flags. */
 export function canUseSnapshotBlob(execArgv: string[], nodeOptions = ''): boolean {
-  const args = [...splitNodeOptions(nodeOptions), ...execArgv]
-  for (let i = 0; i < args.length; i++) {
-    const [name, value] = args[i]!.split(/=(.*)/s)
-    if (!SAME_WITH_BLOB.has(name!)) return false
-    if (value === undefined && TAKES_VALUE.has(name!)) i++
+  for (const args of [splitNodeOptions(nodeOptions), execArgv]) {
+    for (let i = 0; i < args.length; i++) {
+      const [name, value] = args[i]!.split(/=(.*)/s)
+      if (!SAME_WITH_BLOB.has(name!)) return false
+      if (value === undefined && TAKES_VALUE.has(name!)) i++
+    }
   }
   return true
 }
@@ -86,8 +91,10 @@ export function getSnapshotBlob(timeout = BUILD_TIMEOUT, entryPath = entry): Pro
 
 /** The blob made a child process fail to start: do not use it again. */
 export function discardSnapshotBlob(path: string): void {
-  rmSync(path, { force: true })
   pending = Promise.resolve(undefined)
+  try {
+    rmSync(path, { force: true })
+  } catch {}
 }
 
 function cacheKey(entryPath: string): string {
@@ -103,7 +110,6 @@ function cacheKey(entryPath: string): string {
     execPath,
     stat.size,
     stat.mtimeMs,
-    process.env.NODE_OPTIONS ?? '',
   ]) {
     hash.update(String(part)).update('\0')
   }
@@ -176,7 +182,7 @@ async function build(timeout: number, entryPath: string): Promise<string | undef
       execFile(
         process.execPath,
         ['--snapshot-blob', temporary, '--build-snapshot', entryPath],
-        { timeout, killSignal: 'SIGKILL' },
+        { env: { ...process.env, NODE_OPTIONS: '' }, timeout, killSignal: 'SIGKILL' },
         (error) => (error ? reject(error) : resolve()),
       )
     })
@@ -188,7 +194,9 @@ async function build(timeout: number, entryPath: string): Promise<string | undef
       if (!existsSync(blob)) throw error
     }
   } finally {
-    rmSync(temporary, { force: true })
+    try {
+      rmSync(temporary, { force: true })
+    } catch {}
   }
   return blob
 }

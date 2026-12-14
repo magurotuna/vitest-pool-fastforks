@@ -16,18 +16,18 @@ export function detect(): { addon: string } | { reason: string } {
   if (!isAtLeast(process.versions.node, MINIMUM)) {
     return { reason: `Node.js v${MINIMUM.join('.')} or later is required (current: ${process.version})` }
   }
-  const addon = findAddon()
-  if (!addon) {
-    return {
-      reason: `no native addon for ${platformTag()} and Node.js ABI ${process.versions.modules}`,
-    }
-  }
   try {
+    const addon = findAddon()
+    if (!addon) {
+      return {
+        reason: `no native addon for ${platformTag()} and Node.js ABI ${process.versions.modules}`,
+      }
+    }
     require(addon)
+    return { addon }
   } catch (error) {
-    return { reason: `the native addon failed to load: ${(error as Error).message}` }
+    return { reason: `the native addon failed to load: ${error instanceof Error ? error.message : String(error)}` }
   }
-  return { addon }
 }
 
 /**
@@ -41,9 +41,16 @@ export function platformTag(): string {
   return `linux-${process.arch}-${report?.header?.glibcVersionRuntime ? 'glibc' : 'musl'}`
 }
 
-/** Whether the version (for example '26.13.0') is the minimum or later. */
+/**
+ * Whether the version (for example '26.13.0' or '26.11.0-rc.1') is the minimum
+ * or later. Ignores pre-release and build suffixes so that pre-releases of the
+ * minimum version are accepted.
+ */
 export function isAtLeast(version: string, minimum: number[]): boolean {
-  const parts = version.split('.').map(Number)
+  const parts = version
+    .split(/[-+]/)[0]!
+    .split('.')
+    .map((part) => (part === '' ? Number.NaN : Number(part)))
   for (let i = 0; i < minimum.length; i++) {
     const part = parts[i] ?? 0
     if (part !== minimum[i]) return part > minimum[i]!
