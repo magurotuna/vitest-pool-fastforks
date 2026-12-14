@@ -1,6 +1,8 @@
 import { appendFileSync } from "node:fs"
+import { registerHooks } from "node:module"
 import { load } from "native-import"
 import { expect, test } from "vitest"
+import { observeLoads, packageFileUrl, requireFromHere, usesFastForks } from "./observe.ts"
 
 // test/run.mjs checks that one child process runs all files.
 appendFileSync(new URL(`./pids-${process.env.POOL}`, import.meta.url), `${process.pid}\n`)
@@ -43,4 +45,47 @@ test("keeps importAttributes from a preload resolve hook and respects explicit l
   expect((await load("preload-json-attr")).default).toEqual({ fromPreload: true })
   expect((await load("dual-format-a-as-cjs")).default).toEqual({ mode: "cjs" })
   expect((await load("dual-format/b")).default).toBeUndefined()
+})
+
+test("reuses cached typeless CommonJS and syntax-detected ES modules on require()", async () => {
+  const hit = usesFastForks ? true : undefined
+  const { loads } = await observeLoads(() => {
+    expect(requireFromHere("typeless")).toEqual({ kind: "typeless-cjs", dep: "typeless-dep" })
+    expect({ ...requireFromHere("typeless/esm.js") }).toEqual({ kind: "typeless-esm" })
+  })
+  expect(loads).toEqual([
+    { url: "typeless/cjs.js", format: undefined, shortCircuit: hit },
+    { url: "typeless/dep.js", format: undefined, shortCircuit: hit },
+    { url: "typeless/esm.js", format: undefined, shortCircuit: hit },
+  ])
+})
+
+test("upgrades typeless entries when import() loads them after require()", async () => {
+  const customUrl = packageFileUrl("typeless/custom-resolve.js")
+  const resolveHook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "custom:typeless") return { url: customUrl, shortCircuit: true }
+      return nextResolve(specifier, context)
+    },
+  })
+  try {
+    const { loads } = await observeLoads(async () => {
+      expect((await load("typeless/upgrade-cjs.js")).default).toEqual({ kind: "upgrade-cjs" })
+      expect({ ...(await load("typeless/upgrade-esm.js")) }).toEqual({ kind: "upgrade-esm" })
+      expect((await load("custom:typeless")).default).toEqual({ kind: "custom-resolve" })
+      expect(requireFromHere("typeless/data.json")).toEqual({ kind: "json" })
+      expect((await load(packageFileUrl("typeless/data.json"), { with: { type: "json" } })).default).toEqual({
+        kind: "json",
+      })
+    })
+    expect(loads).toEqual([
+      { url: "typeless/upgrade-cjs.js", format: "commonjs", shortCircuit: undefined },
+      { url: "typeless/upgrade-esm.js", format: "module", shortCircuit: undefined },
+      { url: "typeless/custom-resolve.js", format: "commonjs", shortCircuit: undefined },
+      { url: "typeless/data.json", format: "json", shortCircuit: undefined },
+      { url: "typeless/data.json", format: "json", shortCircuit: undefined },
+    ])
+  } finally {
+    resolveHook.deregister()
+  }
 })

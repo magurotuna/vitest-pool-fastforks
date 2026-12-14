@@ -88,7 +88,10 @@ const moduleCache: Bridge['moduleCache'] = {
     // that it returns, which breaks #! ES modules on a later import().
     if (typeof source === 'string' && source.charCodeAt(0) === 0xfeff) return
     const external = addon.externalString(source)
-    if (external !== undefined) loaded.set(url, { format, source: external, file })
+    if (external === undefined) return
+    const kept = loaded.get(url)
+    if (kept?.file === file && kept.source !== external) return
+    loaded.set(url, { format, source: external, file })
   },
   since: options.since,
 }

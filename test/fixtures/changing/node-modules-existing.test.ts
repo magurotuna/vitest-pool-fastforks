@@ -14,6 +14,15 @@ test("requires a file in node_modules again after it changed, if it existed befo
   expect(require(path)).toBe("new")
 })
 
+test("requires a .js file without a package type in node_modules again after it changed, if it existed before the run", () => {
+  const path = fileURLToPath(new URL("./generated/node_modules/existing-typeless/index.js", import.meta.url))
+  const require = createRequire(import.meta.url)
+  expect(require(path)).toBe("old")
+  writeFileSync(path, 'module.exports = "new"\n')
+  delete require.cache[path]
+  expect(require(path)).toBe("new")
+})
+
 // The files in a directory that moves keep their change time.
 test("requires a file in node_modules again after a directory moved there", () => {
   const generated = new URL("./generated/", import.meta.url)

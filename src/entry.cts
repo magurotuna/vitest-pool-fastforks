@@ -129,21 +129,39 @@ const hooks = registerHooks({
     // with attributes is neither read from nor saved in this URL-only cache.
     if (hasImportAttributes(context.importAttributes)) return nextLoad(url, context)
     const hit = cache.getLoaded(url)
-    if (hit !== undefined && context.format != null && context.format !== hit.format) {
-      return nextLoad(url, context)
-    }
-    if (hit !== undefined && (!again || identify(url) === hit.file)) {
-      return { format: hit.format, source: hit.source, shortCircuit: true }
+    // When require() loads a .js file whose package.json file has no "type"
+    // field, context.format and result.format are undefined. Only a CommonJS
+    // call (no importAttributes) can use that entry. If import() loads the
+    // same URL, nextLoad() runs and updates the entry with 'commonjs' or
+    // 'module'.
+    if (hit !== undefined) {
+      if (hit.format !== undefined) {
+        if (context.format != null && context.format !== hit.format) return nextLoad(url, context)
+        if (!again || identify(url) === hit.file) {
+          return { format: hit.format, source: hit.source, shortCircuit: true }
+        }
+      } else if (
+        context.format === undefined &&
+        context.importAttributes === undefined &&
+        (!again || identify(url) === hit.file)
+      ) {
+        return { format: undefined, source: hit.source, shortCircuit: true }
+      }
     }
     const result = nextLoad(url, context)
-    // A .js file without a "type" in its package.json has no format yet, and
-    // the CommonJS loader handles JSON itself; neither is cached. The check
-    // runs after the read, so that a change during the read is not kept.
+    // Formats such as 'json' and 'wasm' are not cached. The file check runs
+    // after the read, so that a file that changes during the read is not kept.
     const format = result.format
-    if ((format === 'module' || format === 'commonjs') && result.source != null) {
+    if (
+      (format === 'module' ||
+        format === 'commonjs' ||
+        (format === undefined && context.format === undefined && context.importAttributes === undefined)) &&
+      result.source != null
+    ) {
       const file = identify(url)
       if (file === undefined) return result
-      // The host decodes the bytes into an external string outside the V8 heap.
+      // The host decodes bytes into an external string outside the V8 heap,
+      // and keeps a string input as it is.
       cache.setLoaded(url, format, result.source, file)
     }
     return result
