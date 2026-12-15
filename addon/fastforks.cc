@@ -482,11 +482,11 @@ void Free(const FunctionCallbackInfo<Value>& args) {
   Arm(d);
 }
 
-// Module sources cached by the host. ASCII sources stay outside the V8 heap so
-// that loading the first test file of a child process does not fill the V8
-// young generation with decoded strings (#11), while later test files still
-// share one v8::String instance per module. V8 calls Dispose() (delete this)
-// when the string is collected or when the isolate is disposed.
+// Module sources cached by the host. Every cached source stays outside the V8
+// heap so that module sources do not fill the V8 heap (#11, #93). All
+// Environments in the child process share one v8::String instance per module.
+// V8 calls Dispose() (delete this) when the GC collects the string or when
+// Node.js disposes the isolate.
 class OneByteSource final : public String::ExternalOneByteStringResource {
  public:
   explicit OneByteSource(std::string&& data) : data_(std::move(data)) {}
@@ -497,28 +497,104 @@ class OneByteSource final : public String::ExternalOneByteStringResource {
   std::string data_;
 };
 
-bool IsPureAscii(const uint8_t* bytes, size_t len) {
+class TwoByteSource final : public String::ExternalStringResource {
+ public:
+  explicit TwoByteSource(std::u16string&& data) : data_(std::move(data)) {}
+  const uint16_t* data() const override {
+    static_assert(sizeof(char16_t) == sizeof(uint16_t));
+    return reinterpret_cast<const uint16_t*>(data_.data());
+  }
+  size_t length() const override { return data_.size(); }
+
+ private:
+  std::u16string data_;
+};
+
+void SetExternalOneByte(const FunctionCallbackInfo<Value>& args,
+                        std::string&& data) {
+  Isolate* isolate = args.GetIsolate();
+  if (data.empty()) {
+    args.GetReturnValue().Set(String::Empty(isolate));
+    return;
+  }
+  if (data.capacity() - data.size() > data.size() / 8 &&
+      data.capacity() - data.size() > 4096) {
+    data.shrink_to_fit();
+  }
+  auto* res = new OneByteSource(std::move(data));
+  Local<String> ext;
+  if (String::NewExternalOneByte(isolate, res).ToLocal(&ext)) {
+    args.GetReturnValue().Set(ext);
+  } else {
+    delete res;
+  }
+}
+
+void SetExternalTwoByte(const FunctionCallbackInfo<Value>& args,
+                        std::u16string&& data) {
+  Isolate* isolate = args.GetIsolate();
+  if (data.empty()) {
+    args.GetReturnValue().Set(String::Empty(isolate));
+    return;
+  }
+  if (data.capacity() - data.size() > data.size() / 8 &&
+      data.capacity() - data.size() > 4096) {
+    data.shrink_to_fit();
+  }
+  auto* res = new TwoByteSource(std::move(data));
+  Local<String> ext;
+  if (String::NewExternalTwoByte(isolate, res).ToLocal(&ext)) {
+    args.GetReturnValue().Set(ext);
+  } else {
+    delete res;
+  }
+}
+
+size_t AsciiPrefixLength(const uint8_t* bytes, size_t len) {
   size_t i = 0;
   for (; i + sizeof(uint64_t) <= len; i += sizeof(uint64_t)) {
     uint64_t word;
     std::memcpy(&word, bytes + i, sizeof(uint64_t));
-    if ((word & 0x8080808080808080ULL) != 0) return false;
+    if ((word & 0x8080808080808080ULL) != 0) break;
   }
-  for (; i < len; i++) {
-    if ((bytes[i] & 0x80) != 0) return false;
+  for (; i < len && (bytes[i] & 0x80) == 0; i++) {
   }
-  return true;
+  return i;
 }
 
-// externalString(source) -> string | undefined: decodes a UTF-8 buffer or view
-// into an external V8 string for ASCII, or a normal V8 string for non-ASCII
-// UTF-8, after removing a leading UTF-8 byte order mark (BOM) as TextDecoder
-// does. Returns a string input as it is, and undefined for other values.
+// externalString(source) -> string | undefined: puts a module source into an
+// external V8 string outside the V8 heap. Decodes a UTF-8 buffer or view in
+// the same way as TextDecoder, copies an on-heap string, returns an external
+// string unchanged, and returns undefined for any other value.
 void ExternalString(const FunctionCallbackInfo<Value>& args) {
   Isolate* isolate = args.GetIsolate();
   Local<Value> val = args[0];
   if (val->IsString()) {
-    args.GetReturnValue().Set(val);
+    Local<String> str = val.As<String>();
+    const int str_len = str->Length();
+    if (str_len == 0) {
+      args.GetReturnValue().Set(String::Empty(isolate));
+      return;
+    }
+    if (str->IsExternal() || str->IsExternalOneByte()) {
+      args.GetReturnValue().Set(str);
+      return;
+    }
+    if (str->ContainsOnlyOneByte()) {
+      std::string data(static_cast<size_t>(str_len), '\0');
+      str->WriteOneByteV2(isolate,
+                          0,
+                          static_cast<uint32_t>(str_len),
+                          reinterpret_cast<uint8_t*>(data.data()));
+      SetExternalOneByte(args, std::move(data));
+    } else {
+      std::u16string data(static_cast<size_t>(str_len), u'\0');
+      str->WriteV2(isolate,
+                   0,
+                   static_cast<uint32_t>(str_len),
+                   reinterpret_cast<uint16_t*>(data.data()));
+      SetExternalTwoByte(args, std::move(data));
+    }
     return;
   }
   size_t offset = 0;
@@ -552,40 +628,171 @@ void ExternalString(const FunctionCallbackInfo<Value>& args) {
   } else {
     return;
   }
-  if (!store || offset + len > store->ByteLength()) return;
+  if (!store) return;
+  const size_t store_len = store->ByteLength();
+  if (offset > store_len || len > store_len - offset) return;
+  if (len > static_cast<size_t>(String::kMaxLength) + 3) return;
   const auto* base = static_cast<const uint8_t*>(store->Data());
   if (base == nullptr) return;
   const uint8_t* ptr = base + offset;
+
+  // Another thread can write to a SharedArrayBuffer during decoding. Copy the
+  // bytes first so that every step reads one immutable buffer.
+  std::string shared_copy;
+  if (store->IsShared()) {
+    shared_copy.resize(len);
+    std::memcpy(shared_copy.data(), ptr, len);
+    ptr = reinterpret_cast<const uint8_t*>(shared_copy.data());
+  }
+
+  // Strip at most one leading UTF-8 BOM, matching TextDecoder.
+  bool stripped_bom = false;
   if (len >= 3 && ptr[0] == 0xef && ptr[1] == 0xbb && ptr[2] == 0xbf) {
     ptr += 3;
     len -= 3;
-    if (len == 0) {
-      args.GetReturnValue().Set(String::Empty(isolate));
-      return;
-    }
+    stripped_bom = true;
+  }
+  if (len == 0) {
+    args.GetReturnValue().Set(String::Empty(isolate));
+    return;
   }
   if (len > static_cast<size_t>(String::kMaxLength)) return;
 
-  if (IsPureAscii(ptr, len)) {
-    auto* res =
-        new OneByteSource(std::string(reinterpret_cast<const char*>(ptr), len));
-    Local<String> ext;
-    if (String::NewExternalOneByte(isolate, res).ToLocal(&ext)) {
-      args.GetReturnValue().Set(ext);
+  size_t i = AsciiPrefixLength(ptr, len);
+  if (i == len) {
+    if (store->IsShared() && !stripped_bom) {
+      SetExternalOneByte(args, std::move(shared_copy));
     } else {
-      delete res;
+      SetExternalOneByte(args,
+                         std::string(reinterpret_cast<const char*>(ptr), len));
     }
     return;
   }
 
-  Local<String> str;
-  if (String::NewFromUtf8(isolate,
-                          reinterpret_cast<const char*>(ptr),
-                          v8::NewStringType::kNormal,
-                          static_cast<int>(len))
-          .ToLocal(&str)) {
-    args.GetReturnValue().Set(str);
+  // Code points U+0080..U+00FF are 2-byte UTF-8 sequences that start with 0xC2
+  // or 0xC3. Keep building a one-byte Latin-1 string until a byte requires
+  // UTF-16 (a code point above U+00FF or an invalid sequence, which becomes
+  // U+FFFD).
+  std::string latin1;
+  if ((ptr[i] & 0xFE) == 0xC2 && i + 1 < len && (ptr[i + 1] & 0xC0) == 0x80) {
+    latin1.reserve(len);
+    latin1.append(reinterpret_cast<const char*>(ptr), i);
+    while (i < len) {
+      const size_t ascii = AsciiPrefixLength(ptr + i, len - i);
+      if (ascii > 0) {
+        latin1.append(reinterpret_cast<const char*>(ptr + i), ascii);
+        i += ascii;
+        if (i == len) break;
+      }
+      if ((ptr[i] & 0xFE) == 0xC2 && i + 1 < len &&
+          (ptr[i + 1] & 0xC0) == 0x80) {
+        const uint8_t ch =
+            static_cast<uint8_t>((ptr[i] << 6) | (ptr[i + 1] & 0x3F));
+        latin1.push_back(static_cast<char>(ch));
+        i += 2;
+      } else {
+        break;
+      }
+    }
+    if (i == len) {
+      SetExternalOneByte(args, std::move(latin1));
+      return;
+    }
   }
+
+  // Decode the rest as UTF-16 with the WHATWG UTF-8 state machine. Every output
+  // UTF-16 code unit consumes at least one input byte (a surrogate pair emits
+  // two code units from four bytes), so prefix_len + (len - i) is an upper
+  // bound on the UTF-16 length.
+  std::u16string two_byte;
+  size_t out_pos = 0;
+  if (!latin1.empty()) {
+    const size_t prefix_len = latin1.size();
+    two_byte.resize(prefix_len + (len - i));
+    const auto* src = reinterpret_cast<const uint8_t*>(latin1.data());
+    char16_t* dst = two_byte.data();
+    for (size_t k = 0; k < prefix_len; k++) dst[k] = src[k];
+    out_pos = prefix_len;
+    std::string().swap(latin1);
+  } else {
+    two_byte.resize(len);
+    char16_t* dst = two_byte.data();
+    for (size_t k = 0; k < i; k++) dst[k] = ptr[k];
+    out_pos = i;
+  }
+
+  char16_t* out = two_byte.data();
+  uint32_t cp = 0;
+  int needed = 0;
+  int seen = 0;
+  uint8_t lower = 0x80;
+  uint8_t upper = 0xBF;
+  while (i < len) {
+    if (needed == 0) {
+      const size_t ascii = AsciiPrefixLength(ptr + i, len - i);
+      if (ascii > 0) {
+        for (size_t k = 0; k < ascii; k++) out[out_pos + k] = ptr[i + k];
+        out_pos += ascii;
+        i += ascii;
+        if (i == len) break;
+      }
+      const uint8_t b = ptr[i++];
+      if (b >= 0xC2 && b <= 0xDF) {
+        needed = 1;
+        cp = b & 0x1F;
+      } else if (b >= 0xE0 && b <= 0xEF) {
+        if (b == 0xE0)
+          lower = 0xA0;
+        else if (b == 0xED)
+          upper = 0x9F;
+        needed = 2;
+        cp = b & 0x0F;
+      } else if (b >= 0xF0 && b <= 0xF4) {
+        if (b == 0xF0)
+          lower = 0x90;
+        else if (b == 0xF4)
+          upper = 0x8F;
+        needed = 3;
+        cp = b & 0x07;
+      } else {
+        out[out_pos++] = 0xFFFD;
+      }
+      continue;
+    }
+
+    const uint8_t b = ptr[i];
+    if (b < lower || b > upper) {
+      cp = 0;
+      needed = 0;
+      seen = 0;
+      lower = 0x80;
+      upper = 0xBF;
+      out[out_pos++] = 0xFFFD;
+      continue;
+    }
+
+    i++;
+    lower = 0x80;
+    upper = 0xBF;
+    cp = (cp << 6) | (b & 0x3F);
+    if (++seen == needed) {
+      if (cp <= 0xFFFF) {
+        out[out_pos++] = static_cast<char16_t>(cp);
+      } else {
+        cp -= 0x10000;
+        out[out_pos++] = static_cast<char16_t>(0xD800 + (cp >> 10));
+        out[out_pos++] = static_cast<char16_t>(0xDC00 + (cp & 0x3FF));
+      }
+      cp = 0;
+      needed = 0;
+      seen = 0;
+    }
+  }
+  if (needed != 0) {
+    out[out_pos++] = 0xFFFD;
+  }
+  two_byte.resize(out_pos);
+  SetExternalTwoByte(args, std::move(two_byte));
 }
 
 }  // namespace

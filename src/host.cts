@@ -90,8 +90,10 @@ const moduleCache: Bridge['moduleCache'] = {
     const external = addon.externalString(source)
     if (external === undefined) return
     const kept = loaded.get(url)
-    if (kept?.file === file && kept.source !== external) return
-    loaded.set(url, { format, source: external, file })
+    if (kept?.file === file && kept.source !== external) return external
+    const cached = kept?.file === file ? kept.source : external
+    loaded.set(url, { format, source: cached, file })
+    return cached
   },
   since: options.since,
 }

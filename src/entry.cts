@@ -160,9 +160,13 @@ const hooks = registerHooks({
     ) {
       const file = identify(url)
       if (file === undefined) return result
-      // The host decodes bytes into an external string outside the V8 heap,
-      // and keeps a string input as it is.
-      cache.setLoaded(url, format, result.source, file)
+      // The host keeps the source in an external string outside the V8 heap.
+      const external = cache.setLoaded(url, format, result.source, file)
+      if (external !== undefined) {
+        return result.shortCircuit === true
+          ? { format, source: external, shortCircuit: true }
+          : { format, source: external }
+      }
     }
     return result
   },
