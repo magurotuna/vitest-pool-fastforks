@@ -53,16 +53,16 @@ const format = inspect
 // can write a file and require it, and a linked package can be rebuilt
 // between runs in watch mode.
 const cache = bridge.moduleCache
+const currentRun = bridge.run
 // A file in node_modules can change too. The cache keeps a file only if it
-// did not change after the main process started, and each run starts with an
-// empty cache. So a file that a test writes is read from disk each time. If an
-// Environment loads a file a second time, for example after a test removed it
-// from a module cache, the pool checks that the file is still the kept one.
-// Returns the inode and the change time of a file that did not change.
+// did not change after the main process started. On the first load of a kept
+// file in a new run, or when the same Environment loads the file a second
+// time, the pool checks that the file on disk is still the kept one.
+// Returns the device, the inode, and the change time of a file that did not change.
 const identify = (url: string): string | undefined => {
   try {
-    const { ino, ctimeMs } = stat(toPath(url))
-    return ctimeMs < cache.since ? `${ino} ${ctimeMs}` : undefined
+    const { dev, ino, ctimeMs } = stat(toPath(url))
+    return ctimeMs < cache.since ? `${dev} ${ino} ${ctimeMs}` : undefined
   } catch {
     return undefined
   }
@@ -122,12 +122,14 @@ const hooks = registerHooks({
   // With resolveCache: false, Node.js resolves every module, as in a fork.
   resolve: bridge.resolveCache ? resolveHook(bridge.markRequires(Module)) : undefined,
   load(url, context, nextLoad) {
-    if (!inNodeModules(url)) return nextLoad(url, context)
+    if (!inNodeModules(url) || includes(url, '?') || includes(url, '#')) return nextLoad(url, context)
     const again = setHas(loadedHere, url)
     setAdd(loadedHere, url)
     // Node.js checks import attributes in its default load step, so a load
     // with attributes is neither read from nor saved in this URL-only cache.
     if (hasImportAttributes(context.importAttributes)) return nextLoad(url, context)
+    const contextFormat = context.format
+    const isCjs = context.importAttributes === undefined
     const hit = cache.getLoaded(url)
     // When require() loads a .js file whose package.json file has no "type"
     // field, context.format and result.format are undefined. Only a CommonJS
@@ -135,33 +137,51 @@ const hooks = registerHooks({
     // same URL, nextLoad() runs and updates the entry with 'commonjs' or
     // 'module'.
     if (hit !== undefined) {
+      const sameRun = !again && hit.verifiedRun === currentRun
+      const checkFile = (): boolean => {
+        if (sameRun) return true
+        if (identify(url) === hit.file) {
+          hit.verifiedRun = currentRun
+          return true
+        }
+        cache.deleteLoaded(url)
+        return false
+      }
       if (hit.format !== undefined) {
-        if (context.format != null && context.format !== hit.format) return nextLoad(url, context)
-        if (!again || identify(url) === hit.file) {
+        // Explicit 'module' or 'commonjs' matches hit.format. Absence of
+        // "type" (null in ESM, undefined in CommonJS) matches only an entry
+        // cached without a package "type" (contextFormat null or undefined),
+        // and an ESM call with format undefined (a custom resolve hook that
+        // skipped package.json) reuses an entry only within the same run.
+        const formatMatches =
+          contextFormat != null
+            ? contextFormat === hit.format
+            : (hit.contextFormat == null && isCjs) ||
+              (contextFormat === null && hit.contextFormat === null) ||
+              (contextFormat === undefined && !isCjs && sameRun && hit.contextFormat == null)
+        if (formatMatches && checkFile()) {
           return { format: hit.format, source: hit.source, shortCircuit: true }
         }
-      } else if (
-        context.format === undefined &&
-        context.importAttributes === undefined &&
-        (!again || identify(url) === hit.file)
-      ) {
+      } else if (contextFormat === undefined && isCjs && checkFile()) {
         return { format: undefined, source: hit.source, shortCircuit: true }
       }
     }
+    const before = identify(url)
     const result = nextLoad(url, context)
-    // Formats such as 'json' and 'wasm' are not cached. The file check runs
-    // after the read, so that a file that changes during the read is not kept.
+    // Formats such as 'json' and 'wasm' are not cached. Check identify()
+    // before and after nextLoad(), so that a file or directory that changes
+    // during the read is not kept.
     const format = result.format
     if (
+      before !== undefined &&
       (format === 'module' ||
         format === 'commonjs' ||
-        (format === undefined && context.format === undefined && context.importAttributes === undefined)) &&
-      result.source != null
+        (format === undefined && contextFormat === undefined && isCjs)) &&
+      result.source != null &&
+      identify(url) === before
     ) {
-      const file = identify(url)
-      if (file === undefined) return result
       // The host keeps the source in an external string outside the V8 heap.
-      const external = cache.setLoaded(url, format, result.source, file)
+      const external = cache.setLoaded(url, contextFormat, format, result.source, before)
       if (external !== undefined) {
         return result.shortCircuit === true
           ? { format, source: external, shortCircuit: true }
@@ -271,11 +291,13 @@ processObject.dlopen = function dlopen(this: unknown, ...args: unknown[]): void 
 }
 
 async function start(): Promise<void> {
-  // A computed path, so that the bundler leaves this import alone.
-  const flags: typeof import('./import-flags.ts') = await import(
-    pathToFileURL(join(__dirname, 'import-flags.mjs')).href
-  )
-  await flags.importFlagModules()
+  if (bridge.imports.length > 0) {
+    // A computed path, so that the bundler leaves this import alone.
+    const flags: typeof import('./import-flags.ts') = await import(
+      pathToFileURL(join(__dirname, 'import-flags.mjs')).href
+    )
+    await flags.importFlagModules(bridge.imports)
+  }
   resolveFilename = reflectGet(Module, '_resolveFilename')
   await import(bridge.forksUrl)
   // Messages arrive as node:v8 serialized bytes; deserialize them in this

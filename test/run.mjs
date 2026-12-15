@@ -177,6 +177,7 @@ const BEFORE = {
       'node_modules/existing',
       'node_modules/existing-typeless',
       'node_modules/moved',
+      'node_modules/unchanged',
       'moved-old',
       'staged',
     ]) {
@@ -186,6 +187,7 @@ const BEFORE = {
       ['node_modules/existing/index.cjs', 'old'],
       ['node_modules/existing-typeless/index.js', 'old'],
       ['node_modules/moved/index.cjs', 'old'],
+      ['node_modules/unchanged/index.cjs', 'kept'],
       ['staged/index.cjs', 'new'],
     ]) {
       mkdirSync(dirname(join(generated, file)), { recursive: true })

@@ -6,7 +6,7 @@ import type { ImportAttributes } from 'node:module'
 import { join } from 'node:path'
 import { getHeapStatistics, setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
-import { splitNodeOptions } from './node-options.ts'
+import { importFlags, splitNodeOptions } from './node-options.ts'
 import type {
   Addon,
   Bridge,
@@ -46,6 +46,9 @@ const FLAGS = (1 << 1) | (1 << 4) | (options.inspector ? 0 : 1 << 9)
 // The Environment sees the same process.argv and process.execArgv as a fork.
 const argv = [process.argv[0]!, options.argv1]
 const execArgv = process.execArgv.slice(options.injectedExecArgv)
+const imports = importFlags(process.env.NODE_OPTIONS ?? '', execArgv)
+
+let run = 0
 
 // Shared by all Environments in this process. See entry.cts. The entries are
 // made here, not in an Environment: an object keeps the context that made it
@@ -83,7 +86,7 @@ const moduleCache: Bridge['moduleCache'] = {
     resolved.set(key, { url, format, importAttributes: copiedAttributes })
   },
   getLoaded: (url) => loaded.get(url),
-  setLoaded: (url, format, source, file) => {
+  setLoaded: (url, contextFormat, format, source, file) => {
     // The CommonJS default load step keeps a leading UTF-8 BOM in the string
     // that it returns, which breaks #! ES modules on a later import().
     if (typeof source === 'string' && source.charCodeAt(0) === 0xfeff) return
@@ -92,9 +95,10 @@ const moduleCache: Bridge['moduleCache'] = {
     const kept = loaded.get(url)
     if (kept?.file === file && kept.source !== external) return external
     const cached = kept?.file === file ? kept.source : external
-    loaded.set(url, { format, source: cached, file })
+    loaded.set(url, { contextFormat, format, source: cached, file, verifiedRun: run })
     return cached
   },
+  deleteLoaded: (url) => void loaded.delete(url),
   since: options.since,
 }
 // Node.js does not unload an addon when an Environment ends, so the list is
@@ -129,7 +133,6 @@ const markRequires: Bridge['markRequires'] = (moduleClass) => {
   )
   return mark
 }
-let run = 0
 
 const entry = join(__dirname, 'entry.cjs')
 // The embedder main script can import only built-in modules, so it loads
@@ -139,11 +142,12 @@ const LOAD = `return require('module').createRequire(${JSON.stringify(entry)})($
 const environments = new Map<number, Environment>()
 
 function create(id: number, nextRun: number): void {
-  // A file in node_modules can change between runs.
+  // A file or package.json in node_modules can change between runs. Clear
+  // resolved URLs, and let entry.cts check each kept source on its first load
+  // in the new run.
   if (nextRun !== run) {
     run = nextRun
     resolved.clear()
-    loaded.clear()
   }
   const sid = addon.create(FLAGS, argv, execArgv)
   const s: Environment = { id, sid, deliver: undefined, queue: [] }
@@ -154,6 +158,8 @@ function create(id: number, nextRun: number): void {
       if (s.queue.length > 0) setImmediate(() => s.queue.splice(0).forEach((message) => send(s, message)))
     },
     forksUrl: options.forksUrl,
+    imports,
+    run,
     moduleCache,
     addons,
     resolveCache: options.resolveCache,
@@ -187,6 +193,7 @@ function send(s: Environment, message: Uint8Array): void {
 // a test file changes would stay for the next file. Put them back after each
 // file, so that every file starts like a new fork.
 const baseline = { cwd: process.cwd(), env: { ...process.env }, umask: process.umask() }
+const baselineEnvEntries = Object.entries(baseline.env)
 function restoreProcessState(): void {
   // Always: each Environment caches process.cwd(), so this Environment does
   // not see a chdir() in another one.
@@ -194,10 +201,10 @@ function restoreProcessState(): void {
   for (const key of Object.keys(process.env)) {
     if (!Object.hasOwn(baseline.env, key)) delete process.env[key]
   }
-  for (const [key, value] of Object.entries(baseline.env)) {
+  for (const [key, value] of baselineEnvEntries) {
     if (process.env[key] !== value) process.env[key] = value
   }
-  if (process.umask() !== baseline.umask) process.umask(baseline.umask)
+  process.umask(baseline.umask)
 }
 
 // The Node.js flags of this process, also from NODE_OPTIONS.

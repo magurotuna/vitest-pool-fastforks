@@ -332,17 +332,23 @@ function usesSnapshotBlob(options: PoolOptions, context: PoolContext): boolean {
   return context.snapshot && canUseSnapshotBlob(options.execArgv, options.env.NODE_OPTIONS)
 }
 
+// Vitest builds one env object and one execArgv array per project in each test
+// run and does not mutate them, and builds new ones in the next run. Caching
+// the JSON string per object avoids serializing process.env for every test
+// file and still matches idle child processes across runs.
+const jsonCache = new WeakMap<object, string>()
+
+function cachedJson(value: object): string {
+  let cached = jsonCache.get(value)
+  if (cached === undefined) {
+    cached = JSON.stringify(value)
+    jsonCache.set(value, cached)
+  }
+  return cached
+}
+
 export function hostKey(options: PoolOptions, context: PoolContext): string {
-  return JSON.stringify([
-    context.hostScript ?? hostScript,
-    context.addon,
-    options.execArgv,
-    options.env,
-    needsInspector(options, context),
-    usesInspectorCoverage(options),
-    context.resolveCache,
-    usesSnapshotBlob(options, context),
-  ])
+  return `${JSON.stringify(context.hostScript ?? hostScript)}\0${JSON.stringify(context.addon)}\0${cachedJson(options.execArgv)}\0${cachedJson(options.env)}\0${needsInspector(options, context)}\0${usesInspectorCoverage(options)}\0${context.resolveCache}\0${usesSnapshotBlob(options, context)}`
 }
 
 // Like Vitest's forks pool: if a child process does not exit on SIGTERM, for

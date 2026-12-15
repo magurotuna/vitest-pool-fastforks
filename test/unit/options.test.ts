@@ -1,9 +1,8 @@
 import { totalmem } from 'node:os'
 import type { PoolOptions } from 'vitest/node'
 import { describe, expect, test } from 'vite-plus/test'
-import { importFlags } from '../../src/import-flags.ts'
 import { availableMemory, overMemoryLimit, parseMemoryLimit } from '../../src/memory-limit.ts'
-import { needsForks, splitNodeOptions } from '../../src/node-options.ts'
+import { importFlags, needsForks, splitNodeOptions } from '../../src/node-options.ts'
 
 describe('parseMemoryLimit', () => {
   const total = 8 * 2 ** 30

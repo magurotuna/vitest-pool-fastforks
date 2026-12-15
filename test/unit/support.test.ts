@@ -41,6 +41,30 @@ test('platformTag starts with the platform and the architecture', () => {
   if (process.platform === 'linux') expect(tag).toMatch(/-(glibc|musl)$/)
 })
 
+test('platformTag calls process.report.getReport at most once on Linux', () => {
+  const key = Symbol.for('vitest-pool-fastforks.libc')
+  const cache = globalThis as Record<symbol, string | undefined>
+  const savedLibc = cache[key]
+  const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+  let calls = 0
+  const getReport = vi.spyOn(process.report, 'getReport').mockImplementation(() => {
+    calls++
+    return { header: { glibcVersionRuntime: '2.39' } } as never
+  })
+  try {
+    delete cache[key]
+    Object.defineProperty(process, 'platform', { value: 'linux', configurable: true })
+    expect(platformTag()).toBe(`linux-${process.arch}-glibc`)
+    expect(platformTag()).toBe(`linux-${process.arch}-glibc`)
+    expect(calls).toBe(1)
+  } finally {
+    getReport.mockRestore()
+    if (platformDescriptor) Object.defineProperty(process, 'platform', platformDescriptor)
+    if (savedLibc === undefined) delete cache[key]
+    else cache[key] = savedLibc
+  }
+})
+
 test('detect returns a reason when VITEST_POOL_FASTFORKS=0 is set', () => {
   vi.stubEnv('VITEST_POOL_FASTFORKS', '0')
   expect(detect()).toEqual({ reason: 'VITEST_POOL_FASTFORKS=0 is set' })

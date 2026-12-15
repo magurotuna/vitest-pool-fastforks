@@ -36,7 +36,7 @@ export interface ControlMessage {
   heap?: { used: number; limit: number }
   /** In 'freed': a child process that the Environment started still runs. */
   runningChildren?: boolean
-  /** In 'create': the run. A child process clears its module cache when it changes. */
+  /** In 'create': the run. When it changes, a child process clears resolved modules and rechecks loaded ones. */
   run?: number
 }
 
@@ -54,10 +54,14 @@ export interface ResolvedModule {
 }
 
 export interface LoadedModule {
+  /** context.format when the file was read. */
+  contextFormat: string | null | undefined
   format: 'module' | 'commonjs' | undefined
   source: string
-  /** The inode and the change time of the file that was read. */
+  /** The device, inode, and change time of the file that was read. */
   file: string
+  /** The last run that checked that the file on disk is still this one. */
+  verifiedRun: number
 }
 
 /** The modules that all Environments of a child process share. */
@@ -70,7 +74,14 @@ export interface ModuleCache {
     importAttributes: ImportAttributes | undefined,
   ): void
   getLoaded(url: string): LoadedModule | undefined
-  setLoaded(url: string, format: 'module' | 'commonjs' | undefined, source: unknown, file: string): string | undefined
+  setLoaded(
+    url: string,
+    contextFormat: string | null | undefined,
+    format: 'module' | 'commonjs' | undefined,
+    source: unknown,
+    file: string,
+  ): string | undefined
+  deleteLoaded(url: string): void
   /** 2 seconds before the main process started. A file that changed later is not kept. */
   since: number
 }
@@ -93,6 +104,10 @@ export interface Bridge {
   /** Called when Vitest's fork entry listens for messages. */
   ready(deliver: (message: Uint8Array) => void): void
   forksUrl: string
+  /** The --import specifiers from NODE_OPTIONS and execArgv, in order. */
+  imports: readonly string[]
+  /** The current run of the Vitest instance. */
+  run: number
   moduleCache: ModuleCache
   addons: LoadedAddons
   /** See HostOptions.resolveCache. */

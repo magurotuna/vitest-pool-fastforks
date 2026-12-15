@@ -30,6 +30,8 @@ export function detect(): { addon: string } | { reason: string } {
   }
 }
 
+const libcKey = Symbol.for('vitest-pool-fastforks.libc')
+
 /**
  * The directory of the prebuilt addon, for example linux-x64-glibc or
  * darwin-arm64. On Linux, an addon built against glibc does not load with
@@ -37,8 +39,14 @@ export function detect(): { addon: string } | { reason: string } {
  */
 export function platformTag(): string {
   if (process.platform !== 'linux') return `${process.platform}-${process.arch}`
-  const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined
-  return `linux-${process.arch}-${report?.header?.glibcVersionRuntime ? 'glibc' : 'musl'}`
+  const cache = globalThis as Record<symbol, string | undefined>
+  let libc = cache[libcKey]
+  if (libc === undefined) {
+    const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined
+    libc = report?.header?.glibcVersionRuntime ? 'glibc' : 'musl'
+    cache[libcKey] = libc
+  }
+  return `linux-${process.arch}-${libc}`
 }
 
 /**
