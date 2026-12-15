@@ -256,8 +256,8 @@ function spawnHost(
       from.unpipe(to)
       to.setMaxListeners(to.getMaxListeners() - 1)
     }
-    child.stdout?.destroy()
-    child.stderr?.destroy()
+    child.stdout?.resume()
+    child.stderr?.resume()
     setRef(child, false)
     allHosts.delete(host)
     resolveFlushed()

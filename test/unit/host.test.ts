@@ -183,7 +183,7 @@ describe('startup and teardown timeouts', () => {
         '  process.send({ __fastforks_ctl: "ready" })',
         '  setInterval(() => {}, 10_000)',
         '} else if (mode === "grandchild-stderr") {',
-        '  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: ["ignore", "ignore", "inherit"] })',
+        '  const child = spawn(process.execPath, ["-e", "setInterval(() => process.stderr.write(\\"AFTER-FLUSH\\\\n\\"), 100)"], { stdio: ["ignore", "ignore", "inherit"] })',
         '  fs.appendFileSync(pidsFile, child.pid + "\\n")',
         '  fs.writeSync(2, "STARTUP-TAIL-STDERR\\n")',
         '  process.reallyExit(1)',
@@ -506,11 +506,15 @@ describe('startup and teardown timeouts', () => {
     expect(stderrText).toContain('TAIL-STDERR-AFTER-READY\n')
 
     const inherited = createMockVitest()
+    const beforePids = new Set(spawnedPids())
     const startedAt = performance.now()
     await expect(
       new FastForksPoolWorker(inherited.poolOptions('grandchild-stderr'), inherited.context()).start(),
     ).rejects.toThrow('The child process exited with exit code 1')
     expect(performance.now() - startedAt).toBeLessThan(5_000)
     expect(inherited.getStderr()).toContain('STARTUP-TAIL-STDERR\n')
+    const grandchildPid = spawnedPids().find((pid) => !beforePids.has(pid) && isAlive(pid))
+    await delay(150)
+    expect(grandchildPid !== undefined && isAlive(grandchildPid)).toBe(true)
   })
 })
