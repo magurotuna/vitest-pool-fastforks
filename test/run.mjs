@@ -82,6 +82,9 @@ const FIXTURES = {
   'resolve-cache': ['resolve-cache', ['--maxWorkers=1']],
   // Two projects that differ only in the resolveCache option.
   'resolve-cache-option': ['resolve-cache-option', ['--maxWorkers=1']],
+  // Two projects that differ only in the snapshot option, in both orders.
+  'snapshot-option': ['snapshot-option', ['--maxWorkers=1'], { NODE_OPTIONS: '', REVERSE: '0' }],
+  'snapshot-option-reverse': ['snapshot-option', ['--maxWorkers=1'], { NODE_OPTIONS: '', REVERSE: '1' }],
   // One child process runs all files, so a later file sees the cache that an
   // earlier file filled.
   'module-register': ['module-register', ['--maxWorkers=1']],
@@ -138,6 +141,8 @@ const BEFORE = {
   stdin: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   zombie: (dir, pool) => rmSync(join(dir, `pid-${pool}`), { force: true }),
   chdir: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'snapshot-option': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
+  'snapshot-option-reverse': (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   fetch: (dir, pool) => rmSync(join(dir, `pids-${pool}`), { force: true }),
   'unmanaged-fds': (dir, pool) => {
     rmSync(join(dir, `pids-${pool}`), { force: true })
@@ -360,6 +365,7 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
   // globalThis. With one child process, a new Environment must give it.
   // coverage-subprocess: the second file must run in the same child process,
   // after the pool reset process.env.
+  // snapshot-option: one child process for each of the two projects.
   // With another fallback, the forks pool can run the files instead.
   const childProcesses = {
     'crash-on-free': 2,
@@ -376,6 +382,8 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
     'ipc-buffer': 1,
     'coverage-subprocess': 1,
     'load-cache': 1,
+    'snapshot-option': 2,
+    'snapshot-option-reverse': 2,
   }[name]
   if (childProcesses !== undefined && pools.includes('fastforks') && fallback === 'error') {
     let pids

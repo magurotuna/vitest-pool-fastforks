@@ -14,6 +14,7 @@ import {
   Host,
   type PoolContext,
   defaultMemoryLimit,
+  hostKey,
   usesInspectorCoverage,
 } from '../../src/pool.ts'
 
@@ -516,5 +517,67 @@ describe('startup and teardown timeouts', () => {
     const grandchildPid = spawnedPids().find((pid) => !beforePids.has(pid) && isAlive(pid))
     await delay(150)
     expect(grandchildPid !== undefined && isAlive(grandchildPid)).toBe(true)
+  })
+})
+
+describe('hostKey', () => {
+  beforeEach(() => {
+    vi.stubEnv('VITEST_POOL_FASTFORKS_INSPECTOR', '')
+  })
+
+  const poolOptions = (overrides: { execArgv?: string[]; env?: Record<string, string>; coverage?: unknown } = {}) =>
+    ({
+      execArgv: overrides.execArgv ?? [],
+      env: overrides.env ?? {},
+      project: { vitest: { config: { coverage: overrides.coverage } } },
+    }) as never
+
+  const context = (overrides: Partial<PoolContext> = {}): PoolContext => ({
+    addon: '/pkg-a/fastforks.node',
+    snapshot: true,
+    memoryLimit: undefined,
+    inspector: false,
+    resolveCache: true,
+    ...overrides,
+  })
+
+  test('separates hosts with and without the startup snapshot', () => {
+    expect(hostKey(poolOptions(), context({ snapshot: true }))).not.toBe(
+      hostKey(poolOptions(), context({ snapshot: false })),
+    )
+    expect(hostKey(poolOptions({ execArgv: ['--expose-gc'] }), context({ snapshot: true }))).not.toBe(
+      hostKey(poolOptions({ execArgv: ['--expose-gc'] }), context({ snapshot: false })),
+    )
+  })
+
+  test('uses the effective snapshot setting when flags turn off the snapshot blob', () => {
+    const unsupportedArgv = poolOptions({ execArgv: ['--experimental-eventsource'] })
+    expect(hostKey(unsupportedArgv, context({ snapshot: true }))).toBe(
+      hostKey(unsupportedArgv, context({ snapshot: false })),
+    )
+
+    const unsupportedNodeOptions = poolOptions({ env: { NODE_OPTIONS: '--no-experimental-global-navigator' } })
+    expect(hostKey(unsupportedNodeOptions, context({ snapshot: true }))).toBe(
+      hostKey(unsupportedNodeOptions, context({ snapshot: false })),
+    )
+  })
+
+  test('separates hosts from different package copies', () => {
+    expect(hostKey(poolOptions(), context({ addon: '/pkg-a/fastforks.node' }))).not.toBe(
+      hostKey(poolOptions(), context({ addon: '/pkg-b/fastforks.node' })),
+    )
+    expect(hostKey(poolOptions(), context({ hostScript: '/pkg-a/host.cjs' }))).not.toBe(
+      hostKey(poolOptions(), context({ hostScript: '/pkg-b/host.cjs' })),
+    )
+  })
+
+  test('separates execArgv, env, inspector, coverage, and resolveCache, and ignores memoryLimit', () => {
+    const base = hostKey(poolOptions(), context())
+    expect(hostKey(poolOptions({ execArgv: ['--expose-gc'] }), context())).not.toBe(base)
+    expect(hostKey(poolOptions({ env: { A: '1' } }), context())).not.toBe(base)
+    expect(hostKey(poolOptions(), context({ inspector: true }))).not.toBe(base)
+    expect(hostKey(poolOptions({ coverage: { enabled: true, provider: 'v8' } }), context())).not.toBe(base)
+    expect(hostKey(poolOptions(), context({ resolveCache: false }))).not.toBe(base)
+    expect(hostKey(poolOptions(), context({ memoryLimit: 1024 }))).toBe(base)
   })
 })
