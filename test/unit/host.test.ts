@@ -1,21 +1,42 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { generateKeySync } from 'node:crypto'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { PassThrough } from 'node:stream'
+import { PassThrough, Writable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vite-plus/test'
+import type { PoolOptions } from 'vitest/node'
 import { serializeMessage } from '../../src/ipc.ts'
 import { availableMemory } from '../../src/memory-limit.ts'
 import {
   FastForksPoolWorker,
   Host,
+  PIPE_ERROR_EXIT_GRACE,
   type PoolContext,
+  type Registry,
   defaultMemoryLimit,
+  spawnHost,
   usesInspectorCoverage,
 } from '../../src/pool.ts'
+
+const mocked = vi.hoisted(() => ({
+  fork: undefined as ((...args: Parameters<typeof import('node:child_process').fork>) => ChildProcess) | undefined,
+}))
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  return {
+    ...actual,
+    fork: (...args: Parameters<typeof actual.fork>) => (mocked.fork ? mocked.fork(...args) : actual.fork(...args)),
+  }
+})
+
+afterEach(() => {
+  mocked.fork = undefined
+  vi.useRealTimers()
+})
 
 // A child process can close its channel before it exits: on Windows, the
 // pipe breaks while the child process exits. A request must then reject, and
@@ -317,5 +338,366 @@ describe('startup and teardown timeouts', () => {
     await stalledClosing
     expect(stalled.hostsOfVitest()).toHaveLength(0)
     expect(isAlive(pid2)).toBe(false)
+  })
+})
+
+describe('child process error and stdio handling', () => {
+  const shared = () =>
+    (globalThis as Record<symbol, { allHosts: Set<Host>; registries: WeakMap<object, Registry> }>)[
+      Symbol.for('vitest-pool-fastforks')
+    ]!
+
+  function makeRegistry(overrides: Partial<Registry> = {}): Registry {
+    return {
+      hosts: new Set(),
+      idle: [],
+      waiters: [],
+      limit: 1,
+      starting: 0,
+      memoryLimit: Infinity,
+      closed: false,
+      inRun: false,
+      run: 0,
+      ...overrides,
+    }
+  }
+
+  function makePoolOptions(
+    outputStream: Writable = new PassThrough(),
+    errorStream: Writable = new PassThrough(),
+    vitestKey: object = {},
+  ): PoolOptions {
+    const vitest = Object.assign(vitestKey, {
+      version: '5.1.0',
+      config: { maxWorkers: 1, watch: false, coverage: undefined },
+      logger: { outputStream, errorStream, warn: vi.fn() },
+      onClose: vi.fn(),
+      waitForTestRunEnd: () => new Promise<void>(() => {}),
+    })
+    return {
+      distPath: '/tmp',
+      execArgv: [],
+      env: {},
+      project: {
+        config: { maxWorkers: 1 },
+        vitest,
+      },
+    } as unknown as PoolOptions
+  }
+
+  const defaultContext: PoolContext = {
+    addon: '/tmp/fastforks.node',
+    snapshot: false,
+    memoryLimit: undefined,
+    inspector: false,
+    resolveCache: true,
+  }
+
+  // Vitest's PoolRunner.stop() removes its 'error' listener before it sends
+  // { type: 'stop' }. A write to a child process that is exiting must not emit
+  // an unhandled 'error' event on host.events.
+  test('worker.send() to an exiting child process after removing the error listener does not throw', async () => {
+    let spawned: ChildProcess | undefined
+    mocked.fork = () => {
+      spawned = spawn(
+        process.execPath,
+        [
+          '-e',
+          `
+            const v8 = require('node:v8')
+            process.send({ __fastforks_ctl: 'ready' })
+            process.on('message', (m) => {
+              if (m && m.__fastforks_ctl === 'create') {
+                process.send({ __fastforks_ctl: 'created', id: m.id })
+              } else if (m && m.__fastforks !== undefined && v8.deserialize(m.msg) === 'trigger-exit') {
+                process.send({ __fastforks: m.__fastforks, msg: 'exiting' }, () => process.reallyExit(0))
+              }
+            })
+          `,
+        ],
+        { stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: 'advanced' },
+      )
+      return spawned
+    }
+
+    const worker = new FastForksPoolWorker(makePoolOptions(), defaultContext)
+    try {
+      await worker.start()
+      const child = spawned!
+      const childExited = once(child, 'exit')
+      const onError = vi.fn()
+      worker.on('error', onError)
+      const exiting = new Promise<void>((resolve) => {
+        worker.on('message', (msg) => {
+          if (msg === 'exiting') resolve()
+        })
+      })
+      worker.send('trigger-exit' as never)
+      await exiting
+      worker.off('error', onError)
+      const payload = 'x'.repeat(4 * 1024 * 1024)
+      worker.send({ payload } as never)
+      if (child.connected) await once(child, 'disconnect')
+      worker.send({ afterDisconnect: true } as never)
+      await childExited
+      await worker.stop()
+      expect(onError).not.toHaveBeenCalled()
+    } finally {
+      spawned?.kill()
+    }
+  })
+
+  test('worker.send() holds EPIPE so the exit event reports the exit code', async () => {
+    let spawned: ChildProcess | undefined
+    mocked.fork = () => {
+      spawned = spawn(
+        process.execPath,
+        [
+          '-e',
+          `
+            const v8 = require('node:v8')
+            process.send({ __fastforks_ctl: 'ready' })
+            process.on('message', (m) => {
+              if (m && m.__fastforks_ctl === 'create') {
+                process.send({ __fastforks_ctl: 'created', id: m.id })
+              } else if (m && m.__fastforks !== undefined && v8.deserialize(m.msg) === 'trigger-exit') {
+                process.send({ __fastforks: m.__fastforks, msg: 'exiting' }, () => process.reallyExit(7))
+              }
+            })
+          `,
+        ],
+        { stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: 'advanced' },
+      )
+      return spawned
+    }
+
+    const worker = new FastForksPoolWorker(makePoolOptions(), defaultContext)
+    try {
+      await worker.start()
+      const onError = vi.fn()
+      worker.on('error', onError)
+      const exited = new Promise<[number | null, NodeJS.Signals | null]>((resolve) => {
+        worker.on('exit', (code, signal) => resolve([code, signal]))
+      })
+      worker.on('message', (msg) => {
+        if (msg === 'exiting') {
+          worker.send({ payload: 'x'.repeat(4 * 1024 * 1024) } as never)
+        }
+      })
+      worker.send('trigger-exit' as never)
+      expect(await exited).toEqual([7, null])
+      expect(onError).not.toHaveBeenCalled()
+      await worker.stop()
+    } finally {
+      spawned?.kill()
+    }
+  })
+
+  test.each(['EPIPE', 'ERR_IPC_CHANNEL_CLOSED', 'ECONNRESET', 'EOF'])(
+    'Host.onError holds %s and emits it only if the child process stays alive and a listener exists',
+    (code) => {
+      vi.useFakeTimers()
+      const fakeChild = Object.assign(new EventEmitter(), {
+        exitCode: null,
+        signalCode: null,
+      }) as unknown as ChildProcess
+
+      const withListener = new Host(fakeChild, 'key', makeRegistry())
+      const onError = vi.fn()
+      const onFatal = vi.fn()
+      withListener.events.on('error', onError)
+      withListener.events.on('fatal', onFatal)
+      const pipeError = Object.assign(new Error('pipe broken'), { code })
+      withListener.onError(pipeError)
+      expect(onError).not.toHaveBeenCalled()
+      expect(onFatal).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(PIPE_ERROR_EXIT_GRACE)
+      expect(onError).toHaveBeenCalledWith(pipeError)
+      expect(onFatal).toHaveBeenCalledWith(pipeError)
+
+      const withoutListener = new Host(fakeChild, 'key', makeRegistry())
+      withoutListener.onError(pipeError)
+      expect(() => vi.advanceTimersByTime(PIPE_ERROR_EXIT_GRACE)).not.toThrow()
+    },
+  )
+
+  test('handles null stdio and cleans up allHosts, registry.hosts, and registry.idle without exit', async () => {
+    const fakeChild = Object.assign(new EventEmitter(), {
+      stdout: null,
+      stderr: null,
+      stdin: null,
+      channel: null,
+      pid: undefined,
+      killed: false,
+      exitCode: null,
+      signalCode: null,
+      kill: vi.fn(),
+      send: vi.fn(),
+    }) as unknown as ChildProcess
+    mocked.fork = () => fakeChild
+
+    const waiter = vi.fn()
+    const registry = makeRegistry({ waiters: [waiter] })
+    const host = spawnHost(makePoolOptions(), defaultContext, 'key', registry, undefined)
+    registry.idle.push(host)
+    expect(shared().allHosts.has(host)).toBe(true)
+    expect(registry.hosts.has(host)).toBe(true)
+
+    const spawnError = Object.assign(new Error('spawn EAGAIN'), { code: 'EAGAIN' })
+    fakeChild.emit('error', spawnError)
+
+    await expect(host.ready).rejects.toBe(spawnError)
+    expect(shared().allHosts.has(host)).toBe(false)
+    expect(registry.hosts.has(host)).toBe(false)
+    expect(registry.idle).toEqual([])
+    expect(waiter).toHaveBeenCalledOnce()
+  })
+
+  test('does not recurse and cleans up allHosts when child.kill() emits an EPERM error', async () => {
+    const kill = vi.fn((): boolean => {
+      fakeChild.emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM', syscall: 'kill' }))
+      return false
+    })
+    const fakeChild = Object.assign(new EventEmitter(), {
+      stdout: null,
+      stderr: null,
+      stdin: null,
+      channel: null,
+      pid: 99999,
+      killed: false,
+      exitCode: null,
+      signalCode: null,
+      kill,
+      send: vi.fn(),
+    }) as unknown as ChildProcess
+    mocked.fork = () => fakeChild
+
+    const registry = makeRegistry()
+    const host = spawnHost(makePoolOptions(), defaultContext, 'key', registry, undefined)
+    expect(() => fakeChild.kill()).not.toThrow()
+    expect(kill).toHaveBeenCalledOnce()
+    expect(registry.hosts.has(host)).toBe(false)
+    expect(shared().allHosts.has(host)).toBe(false)
+    await expect(host.flushed).resolves.toBeUndefined()
+  })
+
+  test('frees the worker slot when fork() fails in FastForksPoolWorker.start()', async () => {
+    const outputStream = new PassThrough()
+    const errorStream = new PassThrough()
+    const initialMaxListeners = outputStream.getMaxListeners()
+    const vitestKey = {}
+    const options = makePoolOptions(outputStream, errorStream, vitestKey)
+
+    mocked.fork = (_modulePath, args, forkOptions) =>
+      spawn('/nonexistent-fastforks-node', args ?? [], {
+        ...forkOptions,
+        stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
+      })
+
+    const worker = new FastForksPoolWorker(options, defaultContext)
+    await expect(worker.start()).rejects.toMatchObject({ code: 'ENOENT' })
+
+    const registry = shared().registries.get(vitestKey)!
+    expect(registry.hosts.size).toBe(0)
+    expect(registry.idle).toEqual([])
+    expect([...shared().allHosts].filter((host) => host.registry === registry)).toEqual([])
+    expect(outputStream.getMaxListeners()).toBe(initialMaxListeners)
+  })
+
+  test('waits for stderr to flush under backpressure before unpipe and exit', async () => {
+    let stderrText = ''
+    const errorStream = new Writable({
+      highWaterMark: 16,
+      write(chunk: Buffer, _encoding, callback) {
+        stderrText += chunk.toString('utf8')
+        setTimeout(callback, 20)
+      },
+    })
+    let spawned: ChildProcess | undefined
+    mocked.fork = () => {
+      spawned = spawn(
+        process.execPath,
+        [
+          '-e',
+          `
+            const { writeSync } = require('node:fs')
+            process.send({ __fastforks_ctl: 'ready' })
+            process.on('message', (m) => {
+              if (m && m.__fastforks_ctl === 'create') {
+                process.send({ __fastforks_ctl: 'created', id: m.id })
+                writeSync(2, 'A'.repeat(1024))
+                setTimeout(() => {
+                  writeSync(2, 'TAIL-STDERR-AFTER-READY\\n')
+                  process.reallyExit(7)
+                }, 5)
+              }
+            })
+          `,
+        ],
+        { stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: 'advanced' },
+      )
+      return spawned
+    }
+
+    const worker = new FastForksPoolWorker(makePoolOptions(new PassThrough(), errorStream), defaultContext)
+    try {
+      await worker.start()
+      const exited = new Promise<number | null>((resolve) => {
+        worker.on('exit', (code) => resolve(code))
+      })
+      expect(await exited).toBe(7)
+      await worker.stop()
+      if (errorStream.writableLength > 0) await once(errorStream, 'drain')
+      expect(stderrText).toContain('TAIL-STDERR-AFTER-READY\n')
+    } finally {
+      spawned?.kill()
+    }
+  })
+
+  test('flushes startup stderr with a bounded timeout when a grandchild inherits stderr', async () => {
+    let stderrText = ''
+    const errorStream = new Writable({
+      write(chunk: Buffer, _encoding, callback) {
+        stderrText += chunk.toString('utf8')
+        callback()
+      },
+    })
+    let spawned: ChildProcess | undefined
+    mocked.fork = () => {
+      spawned = spawn(
+        process.execPath,
+        [
+          '-e',
+          `
+            const { spawn } = require('node:child_process')
+            const { writeSync } = require('node:fs')
+            const grandchild = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)'], {
+              stdio: ['ignore', 'ignore', 'inherit'],
+            })
+            writeSync(2, 'GRANDCHILD_PID=' + grandchild.pid + '\\nSTARTUP-TAIL-STDERR\\n')
+            process.reallyExit(1)
+          `,
+        ],
+        { stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: 'advanced' },
+      )
+      return spawned
+    }
+
+    const worker = new FastForksPoolWorker(makePoolOptions(new PassThrough(), errorStream), defaultContext)
+    const startedAt = performance.now()
+    try {
+      await expect(worker.start()).rejects.toThrow('The child process exited with exit code 1')
+      expect(performance.now() - startedAt).toBeLessThan(5000)
+      expect(stderrText).toContain('STARTUP-TAIL-STDERR\n')
+      expect(spawned?.stderr?.destroyed).toBe(true)
+    } finally {
+      spawned?.kill()
+      const match = /GRANDCHILD_PID=(\d+)/.exec(stderrText)
+      if (match) {
+        try {
+          process.kill(Number(match[1]), 'SIGKILL')
+        } catch {}
+      }
+    }
   })
 })
