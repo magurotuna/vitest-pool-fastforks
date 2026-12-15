@@ -30,6 +30,11 @@ for (const name of [
   'zlib',
   'util',
   'crypto',
+  'vm',
+  'perf_hooks',
+  'async_hooks',
+  'stream/web',
+  'tty',
 ]) {
   require(`node:${name}`)
 }

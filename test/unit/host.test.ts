@@ -580,4 +580,21 @@ describe('hostKey', () => {
     expect(hostKey(poolOptions(), context({ resolveCache: false }))).not.toBe(base)
     expect(hostKey(poolOptions(), context({ memoryLimit: 1024 }))).toBe(base)
   })
+
+  test('serializes each env and execArgv object once and matches equal objects across runs', () => {
+    let envSerializations = 0
+    const env = {
+      A: '1',
+      toJSON() {
+        envSerializations++
+        return { A: '1' }
+      },
+    }
+    const execArgv = ['--conditions=dev']
+    const first = hostKey(poolOptions({ execArgv, env: env as never }), context())
+    expect(hostKey(poolOptions({ execArgv, env: env as never }), context())).toBe(first)
+    expect(envSerializations).toBe(1)
+    expect(hostKey(poolOptions({ execArgv: ['--conditions=dev'], env: { A: '1' } }), context())).toBe(first)
+    expect(hostKey(poolOptions({ execArgv: ['--conditions=dev'], env: { A: '2' } }), context())).not.toBe(first)
+  })
 })
