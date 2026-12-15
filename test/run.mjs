@@ -115,6 +115,8 @@ const FIXTURES = {
 // Text that the output of each pool must have: [stream, text]. With a third
 // item, only the output of that pool must have the text.
 const OUTPUT = {
+  exit: [['stderr', 'REALLY-EXIT-STDERR', 'fastforks']],
+  'exit-parallel': [['stderr', 'REALLY-EXIT-STDERR', 'fastforks']],
   'preload-throws': [['stderr', 'PRELOAD-THROWS: a --require module throws']],
   'preload-throws-import': [['stderr', 'PRELOAD-THROWS: an --import module throws']],
   'preload-throws-import-listener': [['stderr', 'PRELOAD-THROWS: an --import module throws']],
@@ -280,6 +282,14 @@ for (const name of positionals.length ? positionals : Object.keys(FIXTURES)) {
     for (const [stream, text, only] of OUTPUT[name] ?? []) {
       for (const p of [base, pool]) {
         if (only !== undefined && p !== only) continue
+        if (
+          only === 'fastforks' &&
+          (process.env.VITEST_POOL_FASTFORKS === '0' ||
+            results[p].stderr.includes('Using the "forks" pool instead.') ||
+            (name === 'exit' && results[p].error))
+        ) {
+          continue
+        }
         if (!results[p][stream].includes(text)) diff.push(`${p}: ${text} is missing from ${stream}`)
       }
     }

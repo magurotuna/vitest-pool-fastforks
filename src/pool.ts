@@ -76,7 +76,7 @@ const { registries, allHosts } = shared
 if (!shared.exitHook) {
   shared.exitHook = true
   process.on('exit', () => {
-    for (const host of allHosts) host.child.kill()
+    for (const host of allHosts) if (!host.exited) host.child.kill()
   })
 }
 
@@ -86,8 +86,11 @@ export class Host {
   errored = false
   exited = false
   exitReason = ''
+  fatalError: Error | undefined
   ready!: Promise<void>
-  printStartupOutput!: () => void
+  flushed!: Promise<void>
+  printStartupOutput!: () => Promise<void>
+  private pipeErrorTimer: NodeJS.Timeout | undefined
 
   constructor(
     readonly child: ChildProcess,
@@ -97,10 +100,41 @@ export class Host {
     this.events.setMaxListeners(0)
   }
 
+  clearPipeError(): void {
+    clearTimeout(this.pipeErrorTimer)
+    this.pipeErrorTimer = undefined
+  }
+
+  onError(error: Error): void {
+    // A write to an exiting child process can fail with EPIPE,
+    // ERR_IPC_CHANNEL_CLOSED, ECONNRESET (Linux socketpair), or EOF (Windows
+    // named pipe) before 'exit' arrives. Hold it briefly so 'exit' can report
+    // the exit code or signal, and emit 'error' only when a listener exists.
+    const fail = (): void => {
+      if (this.fatalError) return
+      this.clearPipeError()
+      this.errored = true
+      this.fatalError = error
+      this.events.emit('fatal', error)
+      if (this.events.listenerCount('error') > 0) this.events.emit('error', error)
+    }
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'EPIPE' || code === 'ERR_IPC_CHANNEL_CLOSED' || code === 'ECONNRESET' || code === 'EOF') {
+      if (this.exited || this.pipeErrorTimer) return
+      this.pipeErrorTimer = setTimeout(() => {
+        this.pipeErrorTimer = undefined
+        if (!this.exited && this.child.exitCode == null && this.child.signalCode == null) fail()
+      }, PIPE_ERROR_EXIT_GRACE)
+      this.pipeErrorTimer.unref()
+      return
+    }
+    fail()
+  }
+
   /** Sends a control message and waits for the reply with the same id. */
   request(type: ControlType, id: number, reply: ControlType, run?: number): Promise<ControlMessage> {
     const replied = this.waitFor(reply, id)
-    if (this.exited) return replied
+    if (this.exited || this.fatalError) return replied
     // The send fails if the child process closed its channel but did not exit
     // yet (EPIPE on Windows). With a callback, the error rejects the request
     // instead of becoming an 'error' event of the child process.
@@ -114,22 +148,41 @@ export class Host {
 
   waitFor(reply: ControlType, id?: number): Promise<ControlMessage> {
     return new Promise((resolve, reject) => {
-      if (this.exited) {
-        reject(new Error(`The child process exited ${this.exitReason}`))
-        return
+      const error = (): Error => this.fatalError ?? new Error(`The child process exited ${this.exitReason}`)
+      if (this.fatalError || this.exited) return reject(error())
+      const cleanup = (): void => {
+        this.events.off(`${reply}:${id}`, onReply)
+        this.events.off('exit', onEnd)
+        this.events.off('fatal', onEnd)
       }
       const onReply = (message: ControlMessage): void => {
-        this.events.off('exit', onExit)
+        cleanup()
         resolve(message)
       }
-      const onExit = (): void => {
-        this.events.off(`${reply}:${id}`, onReply)
-        reject(new Error(`The child process exited ${this.exitReason}`))
+      const onEnd = (): void => {
+        cleanup()
+        reject(error())
       }
       this.events.once(`${reply}:${id}`, onReply)
-      this.events.once('exit', onExit)
+      this.events.once('exit', onEnd)
+      this.events.once('fatal', onEnd)
     })
   }
+}
+
+function streamFlushed(stream: Readable | null): Promise<void> {
+  if (!stream || stream.readableEnded || stream.destroyed) return Promise.resolve()
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer)
+      stream.off('end', done)
+      stream.off('close', done)
+      resolve()
+    }
+    const timer = setTimeout(done, STDIO_FLUSH_TIMEOUT)
+    stream.once('end', done)
+    stream.once('close', done)
+  })
 }
 
 function spawnHost(
@@ -171,51 +224,88 @@ function spawnHost(
   // `end: false`: the logger streams are shared by every worker.
   const { outputStream, errorStream } = options.project.vitest.logger
   const piped: [Readable, Writable][] = []
+  let finished = false
   const pipe = (from: Readable, to: Writable): void => {
+    if (finished) return
     to.setMaxListeners(to.getMaxListeners() + 1)
     from.pipe(to, { end: false })
     piped.push([from, to])
   }
-  pipe(child.stdout!, outputStream)
+  if (child.stdout) pipe(child.stdout, outputStream)
   // Keep stderr until the child process is ready: if the blob makes it fail,
   // startHost() prints a warning instead of the crash report.
   const startupOutput: Buffer[] = []
   const keep = (chunk: Buffer): void => void startupOutput.push(chunk)
   let startupPrinted = false
-  child.stderr!.on('data', keep)
-  host.ready = host.waitFor('ready').then(() => {
-    if (startupPrinted) return
-    child.stderr!.off('data', keep)
-    for (const chunk of startupOutput.splice(0)) errorStream.write(chunk)
-    pipe(child.stderr!, errorStream)
+  child.stderr?.on('data', keep)
+  let resolveFlushed!: () => void
+  host.flushed = new Promise<void>((resolve) => {
+    resolveFlushed = resolve
   })
-  host.printStartupOutput = () => {
+  const removeHost = (): void => {
+    registry.hosts.delete(host)
+    const index = registry.idle.indexOf(host)
+    if (index !== -1) registry.idle.splice(index, 1)
+    notifyWaiters(registry)
+  }
+  const finishHost = (): void => {
+    if (finished) return
+    finished = true
+    child.stderr?.off('data', keep)
+    for (const [from, to] of piped.splice(0)) {
+      from.unpipe(to)
+      to.setMaxListeners(to.getMaxListeners() - 1)
+    }
+    child.stdout?.resume()
+    child.stderr?.resume()
+    setRef(child, false)
+    allHosts.delete(host)
+    resolveFlushed()
+  }
+  host.ready = host.waitFor('ready').then(() => {
+    if (startupPrinted || !child.stderr) return
+    child.stderr.off('data', keep)
+    for (const chunk of startupOutput.splice(0)) errorStream.write(chunk)
+    pipe(child.stderr, errorStream)
+  })
+  host.ready.catch(() => {})
+  host.printStartupOutput = async () => {
     if (startupPrinted) return
     startupPrinted = true
-    child.stderr!.off('data', keep)
+    if (host.exited) await host.flushed
+    child.stderr?.off('data', keep)
     for (const chunk of startupOutput.splice(0)) errorStream.write(chunk)
-    child.stderr!.on('data', (chunk: Buffer) => void errorStream.write(chunk))
+    if (!finished && child.stderr) pipe(child.stderr, errorStream)
   }
+  host.events.once('fatal', (error: Error) => {
+    removeHost()
+    if (
+      child.pid === undefined ||
+      (child.exitCode !== null && child.exitCode < 0) ||
+      (error as NodeJS.ErrnoException).syscall === 'kill'
+    ) {
+      finishHost()
+    } else {
+      killHost(host)
+    }
+  })
   child.on('message', (m: Partial<ControlMessage & WorkerMessage> | null) => {
     if (m?.__fastforks !== undefined) host.events.emit(`message:${m.__fastforks}`, m.msg)
     else if (m?.__fastforks_ctl) host.events.emit(`${m.__fastforks_ctl}:${m.id}`, m)
   })
   child.on('error', (error) => {
-    host.errored = true
-    host.events.emit('error', error)
+    host.onError(error)
+    if ((error as NodeJS.ErrnoException).syscall === 'kill') {
+      removeHost()
+      finishHost()
+    }
   })
   child.on('exit', (code, signal) => {
+    host.clearPipeError()
     host.exited = true
     host.exitReason = signal ? `with signal ${signal}` : `with exit code ${code}`
-    allHosts.delete(host)
-    registry.hosts.delete(host)
-    const index = registry.idle.indexOf(host)
-    if (index !== -1) registry.idle.splice(index, 1)
-    notifyWaiters(registry)
-    for (const [from, to] of piped) {
-      from.unpipe(to)
-      to.setMaxListeners(to.getMaxListeners() - 1)
-    }
+    removeHost()
+    void Promise.all([streamFlushed(child.stdout), streamFlushed(child.stderr)]).then(finishHost)
     host.events.emit('exit', code, signal)
   })
   allHosts.add(host)
@@ -250,6 +340,8 @@ const START_TIMEOUT = 60_000
 // PoolRunner.stop() rejects without calling worker.stop(). Stop the child
 // process and release its worker slot after Vitest's timeout and FREE_TIMEOUT.
 const STOP_TIMEOUT = START_TIMEOUT + FREE_TIMEOUT
+const PIPE_ERROR_EXIT_GRACE = 1000
+const STDIO_FLUSH_TIMEOUT = 500
 
 class StartupTimeoutError extends Error {}
 
@@ -266,22 +358,23 @@ async function withStartupTimeout<T>(promise: Promise<T>, ms: number, message: s
 }
 
 function killHost(host: Host): void {
-  if (host.exited || host.child.killed) return
-  host.child.kill()
-  const timer = setTimeout(() => host.child.kill('SIGKILL'), KILL_TIMEOUT)
+  if (host.exited || host.child.killed || !host.child.kill()) return
+  const timer = setTimeout(() => {
+    if (!host.exited) host.child.kill('SIGKILL')
+  }, KILL_TIMEOUT)
   host.events.once('exit', () => clearTimeout(timer))
 }
 
 function setRef(child: ChildProcess, ref: boolean): void {
-  const handles: ({ ref(): unknown; unref(): unknown } | null | undefined)[] = [
+  const handles: ({ ref?(): unknown; unref?(): unknown } | null | undefined)[] = [
     child,
     child.channel,
-    child.stdout as { ref(): unknown; unref(): unknown } | null,
-    child.stderr as { ref(): unknown; unref(): unknown } | null,
+    child.stdout as { ref?(): unknown; unref?(): unknown } | null,
+    child.stderr as { ref?(): unknown; unref?(): unknown } | null,
   ]
   for (const handle of handles) {
-    if (ref) handle?.ref()
-    else handle?.unref()
+    if (ref) handle?.ref?.()
+    else handle?.unref?.()
   }
 }
 
@@ -311,8 +404,8 @@ async function startHost(options: PoolOptions, context: PoolContext, key: string
     killHost(host)
     notifyWaiters(registry)
     await exitAfterClose(host)
-    if (!blob || error instanceof StartupTimeoutError || registry.closed) {
-      host.printStartupOutput()
+    if (!blob || host.fatalError || error instanceof StartupTimeoutError || registry.closed) {
+      await host.printStartupOutput()
       throw error
     }
   }
@@ -334,7 +427,7 @@ async function startHost(options: PoolOptions, context: PoolContext, key: string
     killHost(retry)
     notifyWaiters(registry)
     await exitAfterClose(retry)
-    retry.printStartupOutput()
+    await retry.printStartupOutput()
     throw error
   }
 }
@@ -415,17 +508,15 @@ async function closeRegistry(registry: Registry, vitest5: boolean): Promise<void
   for (const host of vitest5 ? hosts : idle) registry.hosts.delete(host)
   notifyWaiters(registry)
   await Promise.all(
-    hosts.map(
-      (host) =>
-        new Promise<void>((resolve) => {
-          if (host.exited) return resolve()
-          host.events.once('exit', () => resolve())
-          // An idle child process does not keep the main process alive.
-          // Wait for its exit.
-          setRef(host.child, true)
-          if (vitest5 || idle.has(host)) killHost(host)
-        }),
-    ),
+    hosts.map(async (host) => {
+      if (!host.exited) {
+        // An idle child process does not keep the main process alive.
+        // Wait for its exit.
+        setRef(host.child, true)
+        if (vitest5 || idle.has(host)) killHost(host)
+      }
+      await host.flushed
+    }),
   )
 }
 
@@ -487,8 +578,7 @@ async function acquireHost(options: PoolOptions, context: PoolContext, { reuse =
 // Vitest 4 waits for stop() when it closes, so after the close, stop() waits
 // for the exit of the child process.
 function exitAfterClose(host: Host): Promise<void> {
-  if (!host.registry.closed || host.exited) return Promise.resolve()
-  return new Promise((resolve) => host.events.once('exit', () => resolve()))
+  return host.registry.closed ? host.flushed : Promise.resolve()
 }
 
 function notifyWaiters(registry: Registry): void {
@@ -552,7 +642,7 @@ export class FastForksPoolWorker implements PoolWorker {
 
   private async attach(host: Host): Promise<void> {
     // While a test file runs, the main process waits for the child process.
-    setRef(host.child, true)
+    if (!host.exited) setRef(host.child, true)
     // A new run (or collect), for example in watch mode or through the Vitest
     // API. Vitest has no event for it, but every test file of a run starts
     // before waitForTestRunEnd() resolves. Two runs that overlap count as one.
@@ -575,6 +665,7 @@ export class FastForksPoolWorker implements PoolWorker {
       registry.hosts.delete(host)
       killHost(host)
       notifyWaiters(registry)
+      if (host.exited) await host.flushed
       await exitAfterClose(host)
       throw error
     }
@@ -588,7 +679,10 @@ export class FastForksPoolWorker implements PoolWorker {
     this.host = undefined
     for (const [key, callback] of this.listeners) host.events.off(key, callback)
     this.listeners = []
-    if (host.exited) return
+    if (host.exited) {
+      await host.flushed
+      return
+    }
     let freed: ControlMessage | undefined
     let timer: NodeJS.Timeout | undefined
     try {
@@ -598,6 +692,7 @@ export class FastForksPoolWorker implements PoolWorker {
       freed = await Promise.race([host.request('free', this.id, 'freed'), timeout])
     } catch {
       if (host.exited && !host.errored) {
+        await host.flushed
         const target = this.file ? `the environment of test file ${this.file}` : 'an environment'
         this.options.project.vitest.logger.warn(
           `[vitest-pool-fastforks] A child process exited ${host.exitReason} when the pool freed ${target}.`,
@@ -616,6 +711,8 @@ export class FastForksPoolWorker implements PoolWorker {
       host.files++
       // The limit of this file's project: projects can set different limits.
       releaseHost(host, freed, this.context.memoryLimit ?? defaultMemoryLimit(this.options.project))
+    } else {
+      await host.flushed
     }
     await exitAfterClose(host)
   }
@@ -651,8 +748,11 @@ export class FastForksPoolWorker implements PoolWorker {
     // Vitest can cancel the run (for example with --bail) before start() has
     // a child process. The test file has not started yet, so drop the
     // message.
-    if (!this.host) return
-    this.host.child.send({ __fastforks: this.id, msg: serializeMessage(message) } satisfies WorkerMessage)
+    const host = this.host
+    if (!host || host.exited) return
+    host.child.send({ __fastforks: this.id, msg: serializeMessage(message) } satisfies WorkerMessage, (error) => {
+      if (error) host.onError(error)
+    })
   }
 
   on(event: string, callback: (...args: any[]) => void): void {
