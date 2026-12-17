@@ -4,7 +4,7 @@ A [Vitest](https://vitest.dev/) pool that isolates every test file like the [`fo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/results-dark.svg">
-  <img alt="Bar charts of the wall time with forks and with this pool, one for each project and one for a synthetic suite, with 16 vCPUs and with 4 vCPUs. With 16 vCPUs, this pool is 1.01× to 2.33× faster per project. With 4 vCPUs, it is 1.05× slower to 2.19× faster per project. On the synthetic suite of 500 test files, it is 2.65× faster with 16 vCPUs and 2.94× faster with 4 vCPUs. The Results section has the same numbers in a table." src="docs/results-light.svg" width="800">
+  <img alt="Bar charts of the wall time with forks and with this pool, one for each project and one for a synthetic suite, with 16 CPUs and with 4 CPUs. With 16 CPUs, this pool is 1.01× slower to 2.40× faster per project. With 4 CPUs, it is 1.03× to 2.24× faster per project. On the synthetic suite of 500 test files, it is 2.74× faster with 16 CPUs and 3.49× faster with 4 CPUs. The Results section has the same numbers in a table." src="docs/results-light.svg" width="800">
 </picture>
 
 > [!WARNING]
@@ -82,25 +82,25 @@ To use the `forks` pool without changing the config, set the environment variabl
 
 ## Results
 
-Seven open source projects and one synthetic suite, run with the `forks` pool and with this pool. Both pools gave the same test results. The only differences were tests that fail at random, and two tests in Vitest's own suite that run only when the pool is named `forks`.
+We ran seven open source projects and one synthetic suite with `forks` and with this pool at [commit `2ba8d98`](https://github.com/magurotuna/vitest-pool-fastforks/commit/2ba8d987dca7855358cef17c4298a5dbd1050f05). Both pools had intermittent failures in MUI X. One MUI X test (`should allow to enable throttle`) failed only with `forks`, in one of the three runs on 16 CPUs. Two tests in Vitest's own suite run only when the pool is named `forks`.
 
 <!-- results:start -->
 
-- Machine: a virtual machine with 16 vCPUs (AMD EPYC-Genoa Processor, no SMT) and 31 GiB of memory, Linux.
-- Software: vitest-pool-fastforks 0.1.4, Node.js v26.13.0, and Vitest 5.1.0 (MUI X: 5.0.5).
-- Method: the median wall time of 3 runs, in seconds, measured on 2026-11-27.
-- Conditions: "16 vCPUs" uses all CPUs. "4 vCPUs" limits the run to 4 CPUs (`taskset -c 0-3`), like a common CI runner. Both use Vitest's default number of workers (15 and 3), except readest, whose config sets `maxWorkers: 4`.
+- Machine: a physical machine with 16 logical CPUs (AMD Ryzen 9 7940HS w/ Radeon 780M Graphics, SMT enabled) and 61 GiB of memory, NixOS 26.11.
+- Software: vitest-pool-fastforks 0.1.7, Node.js v26.13.0, and Vitest 5.1.0 (MUI X: 5.0.5).
+- Method: the median wall time of 3 runs, in seconds, measured on 2026-12-16.
+- Conditions: "16 CPUs" uses all CPUs. "4 CPUs" limits the run to 4 CPUs (`taskset -c 0-3`), like a common CI runner. Both use Vitest's default number of workers (15 and 3), except readest, whose config sets `maxWorkers: 4`.
 
-| Project                                                                                                        | Test files | 16 vCPUs: forks → this pool | Speed-up | 4 vCPUs: forks → this pool | Speed-up |
-| -------------------------------------------------------------------------------------------------------------- | ---------: | --------------------------: | -------: | -------------------------: | -------: |
-| [readest](https://github.com/readest/readest)                                                                  |      1,265 |                200.2 → 86.0 |    2.33× |              253.0 → 127.6 |    1.98× |
-| [Vuetify](https://github.com/vuetifyjs/vuetify)                                                                |         81 |                   4.6 → 3.0 |    1.50× |                 17.4 → 7.9 |    2.19× |
-| [Material UI](https://github.com/mui/material-ui)                                                              |        467 |                 31.2 → 20.1 |    1.55× |               128.1 → 66.1 |    1.94× |
-| [Base UI](https://github.com/mui/base-ui)                                                                      |        394 |                 41.5 → 29.9 |    1.39× |              194.4 → 136.6 |    1.42× |
-| [MUI X](https://github.com/mui/mui-x)                                                                          |        996 |               219.6 → 155.7 |    1.41× |              725.6 → 431.5 |    1.68× |
-| [Vitest](https://github.com/vitest-dev/vitest) (`test/unit`)                                                   |        217 |                   3.8 → 2.8 |    1.39× |                 14.3 → 9.1 |    1.57× |
-| [Instructure UI](https://github.com/instructure/instructure-ui) (Node tests)                                   |         20 |                   2.0 → 2.0 |    1.01× |                  2.2 → 2.3 |    0.95× |
-| [js-test-runner-competition](https://github.com/ubugeeei-reproductions/js-test-runner-competition) (synthetic) |        500 |                  15.0 → 5.7 |    2.65× |                63.4 → 21.5 |    2.94× |
+| Project                                                                                                        | Test files | 16 CPUs: forks → this pool | Speed-up | 4 CPUs: forks → this pool | Speed-up |
+| -------------------------------------------------------------------------------------------------------------- | ---------: | -------------------------: | -------: | ------------------------: | -------: |
+| [readest](https://github.com/readest/readest)                                                                  |      1,265 |               202.6 → 84.5 |    2.40× |             242.7 → 112.2 |    2.16× |
+| [Vuetify](https://github.com/vuetifyjs/vuetify)                                                                |         81 |                  6.8 → 4.4 |    1.54× |                17.4 → 7.8 |    2.24× |
+| [Material UI](https://github.com/mui/material-ui)                                                              |        467 |                45.4 → 30.8 |    1.47× |              118.4 → 58.2 |    2.04× |
+| [Base UI](https://github.com/mui/base-ui)                                                                      |        394 |                67.0 → 49.0 |    1.37× |             180.3 → 122.9 |    1.47× |
+| [MUI X](https://github.com/mui/mui-x)                                                                          |        996 |              283.5 → 204.6 |    1.39× |             646.6 → 387.1 |    1.67× |
+| [Vitest](https://github.com/vitest-dev/vitest) (`test/unit`)                                                   |        217 |                  4.6 → 3.4 |    1.38× |                13.8 → 8.6 |    1.61× |
+| [Instructure UI](https://github.com/instructure/instructure-ui) (Node tests)                                   |         20 |                  2.2 → 2.2 |    0.99× |                 2.2 → 2.2 |    1.03× |
+| [js-test-runner-competition](https://github.com/ubugeeei-reproductions/js-test-runner-competition) (synthetic) |        500 |                 22.9 → 8.4 |    2.74× |               61.6 → 17.7 |    3.49× |
 
 <!-- results:end -->
 

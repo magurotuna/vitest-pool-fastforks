@@ -30,7 +30,7 @@ const toRow = (p: Project): Row => ({
 })
 const rows = results.projects.filter((p) => !p.synthetic).map(toRow)
 const synthetic = results.projects.filter((p) => p.synthetic).map(toRow)
-const columns = results.projects[0]!.results.map((r) => `${r.cpus} vCPUs`)
+const columns = results.projects[0]!.results.map((r) => `${r.cpus} CPUs`)
 
 const themes = {
   light: {
@@ -203,10 +203,10 @@ const workers = results.projects.filter((p) => p.workers).map((p) => `${p.name},
 const list = (items: string[]): string =>
   items.length < 3 ? items.join(' and ') : `${items.slice(0, -1).join(', ')}, and ${items.at(-1)}`
 const setup = [
-  `- Machine: ${machine.description} with ${all} vCPUs (${machine.cpu}${machine.smt ? '' : ', no SMT'}) and ${machine.memoryGiB} GiB of memory, ${machine.os}.`,
+  `- Machine: ${machine.description} with ${all} logical CPUs (${machine.cpu}${machine.smt ? ', SMT enabled' : ', no SMT'}) and ${machine.memoryGiB} GiB of memory, ${machine.os}.`,
   `- Software: ${list([...(machine.package ? [`vitest-pool-fastforks ${machine.package}`] : []), `Node.js ${machine.node}`, `Vitest ${common}${others.length ? ` (${others.join('; ')})` : ''}`])}.`,
   `- Method: the median wall time of ${results.runs} runs, in seconds${machine.date ? `, measured on ${machine.date}` : ''}.`,
-  `- Conditions: "${all} vCPUs" uses all CPUs. "${limited} vCPUs" limits the run to ${limited} CPUs (\`taskset -c 0-${limited - 1}\`), like a common CI runner. Both use Vitest's default number of workers (${all - 1} and ${limited - 1})${workers.length ? `, except ${workers.join(', and ')}` : ''}.`,
+  `- Conditions: "${columns[0]}" uses all CPUs. "${columns[1]}" limits the run to ${limited} CPUs (\`taskset -c 0-${limited - 1}\`), like a common CI runner. Both use Vitest's default number of workers (${all - 1} and ${limited - 1})${workers.length ? `, except ${workers.join(', and ')}` : ''}.`,
 ]
 const seconds1 = (value: number): string =>
   value.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })

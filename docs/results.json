@@ -1,14 +1,14 @@
 {
   "machine": {
-    "description": "a virtual machine",
-    "cpu": "AMD EPYC-Genoa Processor",
-    "smt": false,
+    "description": "a physical machine",
+    "cpu": "AMD Ryzen 9 7940HS w/ Radeon 780M Graphics",
+    "smt": true,
     "cpus": 16,
-    "memoryGiB": 31,
-    "os": "Linux",
+    "memoryGiB": 61,
+    "os": "NixOS 26.11",
     "node": "v26.13.0",
-    "package": "0.1.4",
-    "date": "2026-11-27"
+    "package": "0.1.7",
+    "date": "2026-12-16"
   },
   "runs": 3,
   "projects": [
@@ -21,22 +21,22 @@
       "results": [
         {
           "cpus": 16,
-          "forks": 200.165,
-          "fastforks": 85.992,
-          "speedUp": 2.3277,
+          "forks": 202.63,
+          "fastforks": 84.468,
+          "speedUp": 2.3989,
           "walls": {
-            "forks": [200.165, 208.094, 191.417],
-            "fastforks": [85.992, 89.855, 80.094]
+            "forks": [203.273, 202.591, 202.63],
+            "fastforks": [84.444, 84.468, 84.548]
           }
         },
         {
           "cpus": 4,
-          "forks": 253.037,
-          "fastforks": 127.572,
-          "speedUp": 1.9835,
+          "forks": 242.701,
+          "fastforks": 112.239,
+          "speedUp": 2.1624,
           "walls": {
-            "forks": [262.785, 251.195, 253.037],
-            "fastforks": [138.312, 127.572, 126.983]
+            "forks": [242.701, 242.264, 242.864],
+            "fastforks": [111.844, 113.466, 112.239]
           }
         }
       ]
@@ -49,22 +49,22 @@
       "results": [
         {
           "cpus": 16,
-          "forks": 4.557,
-          "fastforks": 3.032,
-          "speedUp": 1.503,
+          "forks": 6.821,
+          "fastforks": 4.427,
+          "speedUp": 1.5408,
           "walls": {
-            "forks": [4.465, 5.417, 4.557],
-            "fastforks": [3.019, 3.032, 3.05]
+            "forks": [6.795, 6.821, 6.83],
+            "fastforks": [4.423, 4.45, 4.427]
           }
         },
         {
           "cpus": 4,
-          "forks": 17.386,
-          "fastforks": 7.923,
-          "speedUp": 2.1944,
+          "forks": 17.449,
+          "fastforks": 7.791,
+          "speedUp": 2.2396,
           "walls": {
-            "forks": [17.386, 16.276, 17.629],
-            "fastforks": [7.923, 7.559, 9.166]
+            "forks": [17.28, 17.483, 17.449],
+            "fastforks": [7.772, 7.893, 7.791]
           }
         }
       ]
@@ -77,22 +77,22 @@
       "results": [
         {
           "cpus": 16,
-          "forks": 31.169,
-          "fastforks": 20.114,
-          "speedUp": 1.5496,
+          "forks": 45.409,
+          "fastforks": 30.824,
+          "speedUp": 1.4732,
           "walls": {
-            "forks": [32.902, 30.211, 31.169],
-            "fastforks": [19.863, 20.741, 20.114]
+            "forks": [45.455, 45.409, 45.394],
+            "fastforks": [30.824, 31.166, 30.802]
           }
         },
         {
           "cpus": 4,
-          "forks": 128.148,
-          "fastforks": 66.123,
-          "speedUp": 1.938,
+          "forks": 118.441,
+          "fastforks": 58.2,
+          "speedUp": 2.0351,
           "walls": {
-            "forks": [125.214, 128.148, 128.971],
-            "fastforks": [66.123, 70.133, 65.495]
+            "forks": [118.441, 118.179, 118.521],
+            "fastforks": [58.473, 58.174, 58.2]
           }
         }
       ]
@@ -105,22 +105,22 @@
       "results": [
         {
           "cpus": 16,
-          "forks": 41.492,
-          "fastforks": 29.886,
-          "speedUp": 1.3883,
+          "forks": 67.04,
+          "fastforks": 48.957,
+          "speedUp": 1.3694,
           "walls": {
-            "forks": [44.639, 40.69, 41.492],
-            "fastforks": [29.849, 29.886, 31.626]
+            "forks": [67.04, 66.83, 67.123],
+            "fastforks": [49.409, 48.957, 48.953]
           }
         },
         {
           "cpus": 4,
-          "forks": 194.359,
-          "fastforks": 136.609,
-          "speedUp": 1.4227,
+          "forks": 180.266,
+          "fastforks": 122.853,
+          "speedUp": 1.4673,
           "walls": {
-            "forks": [197.599, 188.806, 194.359],
-            "fastforks": [135.142, 136.609, 139.327]
+            "forks": [180.377, 180.194, 180.266],
+            "fastforks": [122.853, 123.265, 122.832]
           }
         }
       ]
@@ -133,22 +133,22 @@
       "results": [
         {
           "cpus": 16,
-          "forks": 219.605,
-          "fastforks": 155.671,
-          "speedUp": 1.4107,
+          "forks": 283.499,
+          "fastforks": 204.588,
+          "speedUp": 1.3857,
           "walls": {
-            "forks": [219.605, 223.477, 197.008],
-            "fastforks": [191.959, 155.671, 137.143]
+            "forks": [283.499, 283.371, 283.807],
+            "fastforks": [203.938, 205.06, 204.588]
           }
         },
         {
           "cpus": 4,
-          "forks": 725.625,
-          "fastforks": 431.52,
-          "speedUp": 1.6816,
+          "forks": 646.584,
+          "fastforks": 387.074,
+          "speedUp": 1.6704,
           "walls": {
-            "forks": [733.35, 725.625, 721.967],
-            "fastforks": [403.29, 431.52, 462.241]
+            "forks": [647.012, 646.365, 646.584],
+            "fastforks": [386.651, 387.074, 406.297]
           }
         }
       ]
@@ -162,22 +162,22 @@
       "results": [
         {
           "cpus": 16,
-          "forks": 3.83,
-          "fastforks": 2.759,
-          "speedUp": 1.3882,
+          "forks": 4.64,
+          "fastforks": 3.36,
+          "speedUp": 1.381,
           "walls": {
-            "forks": [3.83, 4.111, 3.705],
-            "fastforks": [2.663, 2.915, 2.759]
+            "forks": [4.623, 4.64, 4.661],
+            "fastforks": [3.266, 3.36, 3.545]
           }
         },
         {
           "cpus": 4,
-          "forks": 14.26,
-          "fastforks": 9.065,
-          "speedUp": 1.5731,
+          "forks": 13.813,
+          "fastforks": 8.6,
+          "speedUp": 1.6062,
           "walls": {
-            "forks": [14.26, 13.679, 14.585],
-            "fastforks": [8.71, 9.065, 9.27]
+            "forks": [13.781, 13.818, 13.813],
+            "fastforks": [8.6, 8.515, 8.639]
           }
         }
       ]
@@ -191,22 +191,22 @@
       "results": [
         {
           "cpus": 16,
-          "forks": 2.041,
-          "fastforks": 2.012,
-          "speedUp": 1.0144,
+          "forks": 2.166,
+          "fastforks": 2.192,
+          "speedUp": 0.9881,
           "walls": {
-            "forks": [2.041, 2.036, 2.075],
-            "fastforks": [2.224, 1.997, 2.012]
+            "forks": [2.166, 2.163, 2.195],
+            "fastforks": [2.188, 2.2, 2.192]
           }
         },
         {
           "cpus": 4,
-          "forks": 2.165,
-          "fastforks": 2.278,
-          "speedUp": 0.9504,
+          "forks": 2.224,
+          "fastforks": 2.168,
+          "speedUp": 1.0258,
           "walls": {
-            "forks": [2.803, 2.129, 2.165],
-            "fastforks": [2.278, 2.089, 2.291]
+            "forks": [2.201, 2.224, 2.256],
+            "fastforks": [2.168, 2.161, 2.198]
           }
         }
       ]
@@ -220,22 +220,22 @@
       "results": [
         {
           "cpus": 16,
-          "forks": 15.001,
-          "fastforks": 5.671,
-          "speedUp": 2.6452,
+          "forks": 22.906,
+          "fastforks": 8.35,
+          "speedUp": 2.7432,
           "walls": {
-            "forks": [15.001, 15.274, 14.277],
-            "fastforks": [5.229, 6.03, 5.671]
+            "forks": [22.953, 22.895, 22.906],
+            "fastforks": [8.282, 8.35, 8.422]
           }
         },
         {
           "cpus": 4,
-          "forks": 63.442,
-          "fastforks": 21.548,
-          "speedUp": 2.9442,
+          "forks": 61.553,
+          "fastforks": 17.66,
+          "speedUp": 3.4854,
           "walls": {
-            "forks": [61.928, 63.442, 64.548],
-            "fastforks": [21.548, 20.531, 22.162]
+            "forks": [61.553, 61.409, 61.686],
+            "fastforks": [17.599, 17.66, 17.703]
           }
         }
       ]

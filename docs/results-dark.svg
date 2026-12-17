@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="846" viewBox="0 0 800 846" role="img" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif">
 <title>Wall time of the test run: forks and this pool</title>
-<desc>readest, 16 vCPUs: forks 200.2 s, this pool 86.0 s, 2.33× faster. readest, 4 vCPUs: forks 253.0 s, this pool 127.6 s, 1.98× faster. Vuetify, 16 vCPUs: forks 4.6 s, this pool 3.0 s, 1.50× faster. Vuetify, 4 vCPUs: forks 17.4 s, this pool 7.9 s, 2.19× faster. Material UI, 16 vCPUs: forks 31.2 s, this pool 20.1 s, 1.55× faster. Material UI, 4 vCPUs: forks 128.1 s, this pool 66.1 s, 1.94× faster. Base UI, 16 vCPUs: forks 41.5 s, this pool 29.9 s, 1.39× faster. Base UI, 4 vCPUs: forks 194.4 s, this pool 136.6 s, 1.42× faster. MUI X, 16 vCPUs: forks 219.6 s, this pool 155.7 s, 1.41× faster. MUI X, 4 vCPUs: forks 725.6 s, this pool 431.5 s, 1.68× faster. Vitest (test/unit), 16 vCPUs: forks 3.8 s, this pool 2.8 s, 1.39× faster. Vitest (test/unit), 4 vCPUs: forks 14.3 s, this pool 9.1 s, 1.57× faster. Instructure UI (Node tests), 16 vCPUs: forks 2.0 s, this pool 2.0 s, 1.01× faster. Instructure UI (Node tests), 4 vCPUs: forks 2.2 s, this pool 2.3 s, 1.05× slower. Synthetic suite (js-test-runner-competition), 16 vCPUs: forks 15.0 s, this pool 5.7 s, 2.65× faster. Synthetic suite (js-test-runner-competition), 4 vCPUs: forks 63.4 s, this pool 21.5 s, 2.94× faster.</desc>
+<desc>readest, 16 CPUs: forks 202.6 s, this pool 84.5 s, 2.40× faster. readest, 4 CPUs: forks 242.7 s, this pool 112.2 s, 2.16× faster. Vuetify, 16 CPUs: forks 6.8 s, this pool 4.4 s, 1.54× faster. Vuetify, 4 CPUs: forks 17.4 s, this pool 7.8 s, 2.24× faster. Material UI, 16 CPUs: forks 45.4 s, this pool 30.8 s, 1.47× faster. Material UI, 4 CPUs: forks 118.4 s, this pool 58.2 s, 2.04× faster. Base UI, 16 CPUs: forks 67.0 s, this pool 49.0 s, 1.37× faster. Base UI, 4 CPUs: forks 180.3 s, this pool 122.9 s, 1.47× faster. MUI X, 16 CPUs: forks 283.5 s, this pool 204.6 s, 1.39× faster. MUI X, 4 CPUs: forks 646.6 s, this pool 387.1 s, 1.67× faster. Vitest (test/unit), 16 CPUs: forks 4.6 s, this pool 3.4 s, 1.38× faster. Vitest (test/unit), 4 CPUs: forks 13.8 s, this pool 8.6 s, 1.61× faster. Instructure UI (Node tests), 16 CPUs: forks 2.2 s, this pool 2.2 s, 1.01× slower. Instructure UI (Node tests), 4 CPUs: forks 2.2 s, this pool 2.2 s, 1.03× faster. Synthetic suite (js-test-runner-competition), 16 CPUs: forks 22.9 s, this pool 8.4 s, 2.74× faster. Synthetic suite (js-test-runner-competition), 4 CPUs: forks 61.6 s, this pool 17.7 s, 3.49× faster.</desc>
 <rect x="0.5" y="0.5" width="799" height="845" rx="8" fill="#1a1a19" stroke="rgba(255,255,255,0.10)"/>
 <text x="24" y="36" font-size="17" font-weight="600" fill="#f0efec" text-anchor="start">Wall time of the test run: forks and this pool</text>
 <text x="24" y="58" font-size="12.5" font-weight="400" fill="#c3c2b7" text-anchor="start">Shorter is better. Median of 3 runs.</text>
@@ -8,127 +8,127 @@
 <text x="42" y="84.5" font-size="12.5" font-weight="400" fill="#f0efec" text-anchor="start">forks (Vitest's default)</text>
 <rect x="190" y="74" width="12" height="12" rx="3" fill="#3987e5"/>
 <text x="208" y="84.5" font-size="12.5" font-weight="600" fill="#f0efec" text-anchor="start">vitest-pool-fastforks</text>
-<text x="210" y="124" font-size="13.5" font-weight="600" fill="#f0efec" text-anchor="start">16 vCPUs</text>
-<text x="510" y="124" font-size="13.5" font-weight="600" fill="#f0efec" text-anchor="start">4 vCPUs</text>
+<text x="210" y="124" font-size="13.5" font-weight="600" fill="#f0efec" text-anchor="start">16 CPUs</text>
+<text x="510" y="124" font-size="13.5" font-weight="600" fill="#f0efec" text-anchor="start">4 CPUs</text>
 <line x1="24" x2="776" y1="140" y2="140" stroke="#383835"/>
 <text x="24" y="172" font-size="14" font-weight="600" fill="#f0efec" text-anchor="start">readest</text>
 <text x="24" y="190" font-size="12" font-weight="400" fill="#898781" text-anchor="start">1,265 test files</text>
 <line x1="210" x2="210" y1="156" y2="194" stroke="#383835"/>
-<path fill="#6b6a65" d="M210 159H364.21006414081734A4 4 0 0 1 368.21006414081734 163V169A4 4 0 0 1 364.21006414081734 173H210Z"/>
-<text x="374.21006414081734" y="170.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">200.2 s</text>
-<path fill="#3987e5" d="M210 177H273.9679256393334A4 4 0 0 1 277.9679256393334 181V187A4 4 0 0 1 273.9679256393334 191H210Z"/>
-<text x="283.9679256393334" y="188.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">86.0 s</text>
-<text x="210" y="216" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">2.33× faster</text>
+<path fill="#6b6a65" d="M210 159H372.9791224593224A4 4 0 0 1 376.9791224593224 163V169A4 4 0 0 1 372.9791224593224 173H210Z"/>
+<text x="382.9791224593224" y="170.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">202.6 s</text>
+<path fill="#3987e5" d="M210 177H275.60663532494715A4 4 0 0 1 279.60663532494715 181V187A4 4 0 0 1 275.60663532494715 191H210Z"/>
+<text x="285.60663532494715" y="188.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">84.5 s</text>
+<text x="210" y="216" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">2.40× faster</text>
 <line x1="510" x2="510" y1="156" y2="194" stroke="#383835"/>
 <path fill="#6b6a65" d="M510 159H706A4 4 0 0 1 710 163V169A4 4 0 0 1 706 173H510Z"/>
-<text x="716" y="170.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">253.0 s</text>
-<path fill="#3987e5" d="M510 177H606.8326845481096A4 4 0 0 1 610.8326845481096 181V187A4 4 0 0 1 606.8326845481096 191H510Z"/>
-<text x="616.8326845481096" y="188.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">127.6 s</text>
-<text x="510" y="216" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.98× faster</text>
+<text x="716" y="170.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">242.7 s</text>
+<path fill="#3987e5" d="M510 177H598.4915842950792A4 4 0 0 1 602.4915842950792 181V187A4 4 0 0 1 598.4915842950792 191H510Z"/>
+<text x="608.4915842950792" y="188.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">112.2 s</text>
+<text x="510" y="216" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">2.16× faster</text>
 <line x1="24" x2="776" y1="228" y2="228" stroke="#2c2c2a"/>
 <text x="24" y="256" font-size="14" font-weight="600" fill="#f0efec" text-anchor="start">Vuetify</text>
 <text x="24" y="274" font-size="12" font-weight="400" fill="#898781" text-anchor="start">81 test files</text>
 <line x1="210" x2="210" y1="240" y2="278" stroke="#383835"/>
-<path fill="#6b6a65" d="M210 243H258.421488554009A4 4 0 0 1 262.421488554009 247V253A4 4 0 0 1 258.421488554009 257H210Z"/>
-<text x="268.421488554009" y="254.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">4.6 s</text>
-<path fill="#3987e5" d="M210 261H240.87863798458528A4 4 0 0 1 244.87863798458528 265V271A4 4 0 0 1 240.87863798458528 275H210Z"/>
-<text x="250.87863798458528" y="272.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">3.0 s</text>
-<text x="210" y="300" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.50× faster</text>
+<path fill="#6b6a65" d="M210 243H284.1821307811336A4 4 0 0 1 288.1821307811336 247V253A4 4 0 0 1 284.1821307811336 257H210Z"/>
+<text x="294.1821307811336" y="254.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">6.8 s</text>
+<path fill="#3987e5" d="M210 261H256.7421628746633A4 4 0 0 1 260.7421628746633 265V271A4 4 0 0 1 256.7421628746633 275H210Z"/>
+<text x="266.7421628746633" y="272.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">4.4 s</text>
+<text x="210" y="300" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.54× faster</text>
 <line x1="510" x2="510" y1="240" y2="278" stroke="#383835"/>
 <path fill="#6b6a65" d="M510 243H706A4 4 0 0 1 710 247V253A4 4 0 0 1 706 257H510Z"/>
 <text x="716" y="254.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">17.4 s</text>
-<path fill="#3987e5" d="M510 261H597.1422984010123A4 4 0 0 1 601.1422984010123 265V271A4 4 0 0 1 597.1422984010123 275H510Z"/>
-<text x="607.1422984010123" y="272.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">7.9 s</text>
-<text x="510" y="300" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">2.19× faster</text>
+<path fill="#3987e5" d="M510 261H595.3002464324603A4 4 0 0 1 599.3002464324603 265V271A4 4 0 0 1 595.3002464324603 275H510Z"/>
+<text x="605.3002464324603" y="272.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">7.8 s</text>
+<text x="510" y="300" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">2.24× faster</text>
 <line x1="24" x2="776" y1="312" y2="312" stroke="#2c2c2a"/>
 <text x="24" y="340" font-size="14" font-weight="600" fill="#f0efec" text-anchor="start">Material UI</text>
 <text x="24" y="358" font-size="12" font-weight="400" fill="#898781" text-anchor="start">467 test files</text>
 <line x1="210" x2="210" y1="324" y2="362" stroke="#383835"/>
-<path fill="#6b6a65" d="M210 327H254.64531635296686A4 4 0 0 1 258.64531635296686 331V337A4 4 0 0 1 254.64531635296686 341H210Z"/>
-<text x="264.64531635296686" y="338.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">31.2 s</text>
-<path fill="#3987e5" d="M210 345H237.39182819864533A4 4 0 0 1 241.39182819864533 349V355A4 4 0 0 1 237.39182819864533 359H210Z"/>
-<text x="247.39182819864533" y="356.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">20.1 s</text>
-<text x="210" y="384" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.55× faster</text>
+<path fill="#6b6a65" d="M210 327H282.677839599463A4 4 0 0 1 286.677839599463 331V337A4 4 0 0 1 282.677839599463 341H210Z"/>
+<text x="292.677839599463" y="338.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">45.4 s</text>
+<path fill="#3987e5" d="M210 345H258.04954365464664A4 4 0 0 1 262.04954365464664 349V355A4 4 0 0 1 258.04954365464664 359H210Z"/>
+<text x="268.04954365464664" y="356.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">30.8 s</text>
+<text x="210" y="384" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.47× faster</text>
 <line x1="510" x2="510" y1="324" y2="362" stroke="#383835"/>
 <path fill="#6b6a65" d="M510 327H706A4 4 0 0 1 710 331V337A4 4 0 0 1 706 341H510Z"/>
-<text x="716" y="338.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">128.1 s</text>
-<path fill="#3987e5" d="M510 345H609.19786496863A4 4 0 0 1 613.19786496863 349V355A4 4 0 0 1 609.19786496863 359H510Z"/>
-<text x="619.19786496863" y="356.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">66.1 s</text>
-<text x="510" y="384" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.94× faster</text>
+<text x="716" y="338.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">118.4 s</text>
+<path fill="#3987e5" d="M510 345H604.2767791558666A4 4 0 0 1 608.2767791558666 349V355A4 4 0 0 1 604.2767791558666 359H510Z"/>
+<text x="614.2767791558666" y="356.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">58.2 s</text>
+<text x="510" y="384" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">2.04× faster</text>
 <line x1="24" x2="776" y1="396" y2="396" stroke="#2c2c2a"/>
 <text x="24" y="424" font-size="14" font-weight="600" fill="#f0efec" text-anchor="start">Base UI</text>
 <text x="24" y="442" font-size="12" font-weight="400" fill="#898781" text-anchor="start">394 test files</text>
 <line x1="210" x2="210" y1="408" y2="446" stroke="#383835"/>
-<path fill="#6b6a65" d="M210 411H248.69624766540267A4 4 0 0 1 252.69624766540267 415V421A4 4 0 0 1 248.69624766540267 425H210Z"/>
-<text x="258.69624766540267" y="422.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">41.5 s</text>
-<path fill="#3987e5" d="M210 429H236.75339963675466A4 4 0 0 1 240.75339963675466 433V439A4 4 0 0 1 236.75339963675466 443H210Z"/>
-<text x="246.75339963675466" y="440.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">29.9 s</text>
-<text x="210" y="468" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.39× faster</text>
+<path fill="#6b6a65" d="M210 411H280.3789732950196A4 4 0 0 1 284.3789732950196 415V421A4 4 0 0 1 280.3789732950196 425H210Z"/>
+<text x="290.3789732950196" y="422.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">67.0 s</text>
+<path fill="#3987e5" d="M210 429H260.3163990991091A4 4 0 0 1 264.3163990991091 433V439A4 4 0 0 1 260.3163990991091 443H210Z"/>
+<text x="270.3163990991091" y="440.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">49.0 s</text>
+<text x="210" y="468" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.37× faster</text>
 <line x1="510" x2="510" y1="408" y2="446" stroke="#383835"/>
 <path fill="#6b6a65" d="M510 411H706A4 4 0 0 1 710 415V421A4 4 0 0 1 706 425H510Z"/>
-<text x="716" y="422.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">194.4 s</text>
-<path fill="#3987e5" d="M510 429H646.573886467825A4 4 0 0 1 650.573886467825 433V439A4 4 0 0 1 646.573886467825 443H510Z"/>
-<text x="656.573886467825" y="440.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">136.6 s</text>
-<text x="510" y="468" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.42× faster</text>
+<text x="716" y="422.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">180.3 s</text>
+<path fill="#3987e5" d="M510 429H642.3019094005525A4 4 0 0 1 646.3019094005525 433V439A4 4 0 0 1 642.3019094005525 443H510Z"/>
+<text x="652.3019094005525" y="440.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">122.9 s</text>
+<text x="510" y="468" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.47× faster</text>
 <line x1="24" x2="776" y1="480" y2="480" stroke="#2c2c2a"/>
 <text x="24" y="508" font-size="14" font-weight="600" fill="#f0efec" text-anchor="start">MUI X</text>
 <text x="24" y="526" font-size="12" font-weight="400" fill="#898781" text-anchor="start">996 test files</text>
 <line x1="210" x2="210" y1="492" y2="530" stroke="#383835"/>
-<path fill="#6b6a65" d="M210 495H266.5285099052541A4 4 0 0 1 270.5285099052541 499V505A4 4 0 0 1 266.5285099052541 509H210Z"/>
-<text x="276.5285099052541" y="506.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">219.6 s</text>
-<path fill="#3987e5" d="M210 513H248.90673557278208A4 4 0 0 1 252.90673557278208 517V523A4 4 0 0 1 248.90673557278208 527H210Z"/>
-<text x="258.90673557278205" y="524.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">155.7 s</text>
-<text x="210" y="552" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.41× faster</text>
+<path fill="#6b6a65" d="M210 495H293.6913131163159A4 4 0 0 1 297.6913131163159 499V505A4 4 0 0 1 293.6913131163159 509H210Z"/>
+<text x="303.6913131163159" y="506.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">283.5 s</text>
+<path fill="#3987e5" d="M210 513H269.282728926172A4 4 0 0 1 273.282728926172 517V523A4 4 0 0 1 269.282728926172 527H210Z"/>
+<text x="279.282728926172" y="524.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">204.6 s</text>
+<text x="210" y="552" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.39× faster</text>
 <line x1="510" x2="510" y1="492" y2="530" stroke="#383835"/>
 <path fill="#6b6a65" d="M510 495H706A4 4 0 0 1 710 499V505A4 4 0 0 1 706 509H510Z"/>
-<text x="716" y="506.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">725.6 s</text>
-<path fill="#3987e5" d="M510 513H624.9374677002584A4 4 0 0 1 628.9374677002584 517V523A4 4 0 0 1 624.9374677002584 527H510Z"/>
-<text x="634.9374677002584" y="524.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">431.5 s</text>
-<text x="510" y="552" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.68× faster</text>
+<text x="716" y="506.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">646.6 s</text>
+<path fill="#3987e5" d="M510 513H625.7289137992898A4 4 0 0 1 629.7289137992898 517V523A4 4 0 0 1 625.7289137992898 527H510Z"/>
+<text x="635.7289137992898" y="524.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">387.1 s</text>
+<text x="510" y="552" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.67× faster</text>
 <line x1="24" x2="776" y1="564" y2="564" stroke="#2c2c2a"/>
 <text x="24" y="592" font-size="14" font-weight="600" fill="#f0efec" text-anchor="start">Vitest (test/unit)</text>
 <text x="24" y="610" font-size="12" font-weight="400" fill="#898781" text-anchor="start">217 test files</text>
 <line x1="210" x2="210" y1="576" y2="614" stroke="#383835"/>
-<path fill="#6b6a65" d="M210 579H259.71669004207575A4 4 0 0 1 263.71669004207575 583V589A4 4 0 0 1 259.71669004207575 593H210Z"/>
-<text x="269.71669004207575" y="590.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">3.8 s</text>
-<path fill="#3987e5" d="M210 597H244.69565217391303A4 4 0 0 1 248.69565217391303 601V607A4 4 0 0 1 244.69565217391303 611H210Z"/>
-<text x="254.69565217391303" y="608.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">2.8 s</text>
-<text x="210" y="636" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.39× faster</text>
+<path fill="#6b6a65" d="M210 579H273.18308839499025A4 4 0 0 1 277.18308839499025 583V589A4 4 0 0 1 273.18308839499025 593H210Z"/>
+<text x="283.18308839499025" y="590.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">4.6 s</text>
+<path fill="#3987e5" d="M210 597H254.649822630855A4 4 0 0 1 258.649822630855 601V607A4 4 0 0 1 254.649822630855 611H210Z"/>
+<text x="264.649822630855" y="608.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">3.4 s</text>
+<text x="210" y="636" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.38× faster</text>
 <line x1="510" x2="510" y1="576" y2="614" stroke="#383835"/>
 <path fill="#6b6a65" d="M510 579H706A4 4 0 0 1 710 583V589A4 4 0 0 1 706 593H510Z"/>
-<text x="716" y="590.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">14.3 s</text>
-<path fill="#3987e5" d="M510 597H633.1388499298738A4 4 0 0 1 637.1388499298738 601V607A4 4 0 0 1 633.1388499298738 611H510Z"/>
-<text x="643.1388499298738" y="608.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">9.1 s</text>
-<text x="510" y="636" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.57× faster</text>
+<text x="716" y="590.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">13.8 s</text>
+<path fill="#3987e5" d="M510 597H630.5203793527836A4 4 0 0 1 634.5203793527836 601V607A4 4 0 0 1 630.5203793527836 611H510Z"/>
+<text x="640.5203793527836" y="608.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">8.6 s</text>
+<text x="510" y="636" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.61× faster</text>
 <line x1="24" x2="776" y1="648" y2="648" stroke="#2c2c2a"/>
 <text x="24" y="676" font-size="14" font-weight="600" fill="#f0efec" text-anchor="start">Instructure UI (Node tests)</text>
 <text x="24" y="694" font-size="12" font-weight="400" fill="#898781" text-anchor="start">20 test files</text>
 <line x1="210" x2="210" y1="660" y2="698" stroke="#383835"/>
-<path fill="#6b6a65" d="M210 663H385.19227392449517A4 4 0 0 1 389.19227392449517 667V673A4 4 0 0 1 385.19227392449517 677H210Z"/>
-<text x="395.19227392449517" y="674.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">2.0 s</text>
-<path fill="#3987e5" d="M210 681H382.6461808604039A4 4 0 0 1 386.6461808604039 685V691A4 4 0 0 1 382.6461808604039 695H210Z"/>
-<text x="392.6461808604039" y="692.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">2.0 s</text>
-<text x="210" y="720" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.01× faster</text>
+<path fill="#6b6a65" d="M210 663H400.78417266187046A4 4 0 0 1 404.78417266187046 667V673A4 4 0 0 1 400.78417266187046 677H210Z"/>
+<text x="410.78417266187046" y="674.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">2.2 s</text>
+<path fill="#3987e5" d="M210 681H403.1223021582734A4 4 0 0 1 407.1223021582734 685V691A4 4 0 0 1 403.1223021582734 695H210Z"/>
+<text x="413.1223021582734" y="692.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">2.2 s</text>
+<text x="210" y="720" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.01× slower</text>
 <line x1="510" x2="510" y1="660" y2="698" stroke="#383835"/>
-<path fill="#6b6a65" d="M510 663H696.0790166812994A4 4 0 0 1 700.0790166812994 667V673A4 4 0 0 1 696.0790166812994 677H510Z"/>
-<text x="706.0790166812994" y="674.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">2.2 s</text>
-<path fill="#3987e5" d="M510 681H706A4 4 0 0 1 710 685V691A4 4 0 0 1 706 695H510Z"/>
-<text x="716" y="692.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">2.3 s</text>
-<text x="510" y="720" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.05× slower</text>
+<path fill="#6b6a65" d="M510 663H706A4 4 0 0 1 710 667V673A4 4 0 0 1 706 677H510Z"/>
+<text x="716" y="674.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">2.2 s</text>
+<path fill="#3987e5" d="M510 681H700.9640287769785A4 4 0 0 1 704.9640287769785 685V691A4 4 0 0 1 700.9640287769785 695H510Z"/>
+<text x="710.9640287769785" y="692.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">2.2 s</text>
+<text x="510" y="720" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">1.03× faster</text>
 <line x1="24" x2="776" y1="732" y2="732" stroke="#383835"/>
 <text x="24" y="760" font-size="14" font-weight="600" fill="#f0efec" text-anchor="start">Synthetic suite</text>
 <text x="24" y="778" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">js-test-runner-competition</text>
 <text x="24" y="795" font-size="12" font-weight="400" fill="#898781" text-anchor="start">500 test files</text>
 <line x1="210" x2="210" y1="744" y2="782" stroke="#383835"/>
-<path fill="#6b6a65" d="M210 747H253.29043851076574A4 4 0 0 1 257.29043851076574 751V757A4 4 0 0 1 253.29043851076574 761H210Z"/>
-<text x="263.29043851076574" y="758.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">15.0 s</text>
-<path fill="#3987e5" d="M210 765H223.8777466031966A4 4 0 0 1 227.8777466031966 769V775A4 4 0 0 1 223.8777466031966 779H210Z"/>
-<text x="233.8777466031966" y="776.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">5.7 s</text>
-<text x="210" y="804" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">2.65× faster</text>
+<path fill="#6b6a65" d="M210 747H280.42691664094355A4 4 0 0 1 284.42691664094355 751V757A4 4 0 0 1 280.42691664094355 761H210Z"/>
+<text x="290.42691664094355" y="758.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">22.9 s</text>
+<path fill="#3987e5" d="M210 765H233.13109027992135A4 4 0 0 1 237.13109027992135 769V775A4 4 0 0 1 233.13109027992135 779H210Z"/>
+<text x="243.13109027992135" y="776.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">8.4 s</text>
+<text x="210" y="804" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">2.74× faster</text>
 <line x1="510" x2="510" y1="744" y2="782" stroke="#383835"/>
 <path fill="#6b6a65" d="M510 747H706A4 4 0 0 1 710 751V757A4 4 0 0 1 706 761H510Z"/>
-<text x="716" y="758.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">63.4 s</text>
-<path fill="#3987e5" d="M510 765H573.9297626178242A4 4 0 0 1 577.9297626178242 769V775A4 4 0 0 1 573.9297626178242 779H510Z"/>
-<text x="583.9297626178242" y="776.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">21.5 s</text>
-<text x="510" y="804" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">2.94× faster</text>
+<text x="716" y="758.5" font-size="12" font-weight="400" fill="#c3c2b7" text-anchor="start">61.6 s</text>
+<path fill="#3987e5" d="M510 765H563.3814436339414A4 4 0 0 1 567.3814436339414 769V775A4 4 0 0 1 563.3814436339414 779H510Z"/>
+<text x="573.3814436339414" y="776.5" font-size="12" font-weight="600" fill="#f0efec" text-anchor="start">17.7 s</text>
+<text x="510" y="804" font-size="13" font-weight="600" fill="#f0efec" text-anchor="start">3.49× faster</text>
 </svg>
